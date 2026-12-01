@@ -1,0 +1,163 @@
+diff --git a/socksproxy/socksproxy.go b/socksproxy/socksproxy.go
+new file mode 100644
+--- /dev/null
++++ b/socksproxy/socksproxy.go
+@@ -0,0 +1,83 @@
++package socksproxy
++
++import (
++	"context"
++	"fmt"
++	"net"
++	"net/url"
++	"os"
++	"strings"
++	"time"
++
++	xproxy "golang.org/x/net/proxy"
++)
++
++const EnvVar = "CLOUDFLARED_SOCKS5_PROXY"
++
++// DialContextFunc matches net.Dialer's DialContext method.
++type DialContextFunc func(ctx context.Context, network, address string) (net.Conn, error)
++
++// NewDialContext returns a context-aware dial function. When
++// CLOUDFLARED_SOCKS5_PROXY is unset, it dials directly. When it is set, TCP
++// connections are established through the configured SOCKS5 proxy.
++//
++// Supported forms:
++//   socks5://127.0.0.1:7891
++//   socks5h://127.0.0.1:7891
++//   socks5://user:password@127.0.0.1:7891
++//
++// x/net/proxy sends hostnames to the SOCKS5 server when the destination is a
++// hostname, so socks5 and socks5h have the same remote-DNS behavior here.
++func NewDialContext(timeout time.Duration, localIP net.IP) (DialContextFunc, bool, error) {
++	forward := &net.Dialer{Timeout: timeout}
++	if localIP != nil {
++		forward.LocalAddr = &net.TCPAddr{IP: localIP, Port: 0}
++	}
++
++	raw := strings.TrimSpace(os.Getenv(EnvVar))
++	if raw == "" {
++		return forward.DialContext, false, nil
++	}
++
++	u, err := url.Parse(raw)
++	if err != nil {
++		return nil, true, fmt.Errorf("parse %s: %w", EnvVar, err)
++	}
++
++	switch strings.ToLower(u.Scheme) {
++	case "socks5", "socks5h":
++	default:
++		return nil, true, fmt.Errorf("%s must use socks5:// or socks5h://", EnvVar)
++	}
++
++	if u.Hostname() == "" || u.Port() == "" {
++		return nil, true, fmt.Errorf("%s must include host and port", EnvVar)
++	}
++	if u.Path != "" && u.Path != "/" {
++		return nil, true, fmt.Errorf("%s must not include a path", EnvVar)
++	}
++	if u.RawQuery != "" || u.Fragment != "" {
++		return nil, true, fmt.Errorf("%s must not include query or fragment", EnvVar)
++	}
++
++	var auth *xproxy.Auth
++	if u.User != nil {
++		password, _ := u.User.Password()
++		auth = &xproxy.Auth{
++			User:     u.User.Username(),
++			Password: password,
++		}
++	}
++
++	dialer, err := xproxy.SOCKS5("tcp", u.Host, auth, forward)
++	if err != nil {
++		return nil, true, fmt.Errorf("create SOCKS5 dialer: %w", err)
++	}
++
++	contextDialer, ok := dialer.(xproxy.ContextDialer)
++	if !ok {
++		return nil, true, fmt.Errorf("SOCKS5 dialer does not support context dialing")
++	}
++
++	return contextDialer.DialContext, true, nil
++}
+diff --git a/cmd/cloudflared/tunnel/quick_tunnel.go b/cmd/cloudflared/tunnel/quick_tunnel.go
+--- a/cmd/cloudflared/tunnel/quick_tunnel.go
++++ b/cmd/cloudflared/tunnel/quick_tunnel.go
+@@ -18,5 +18,6 @@ import (
+ 	"github.com/cloudflare/cloudflared/config"
+ 	"github.com/cloudflare/cloudflared/connection"
+ 	"github.com/cloudflare/cloudflared/ingress"
+ 	"github.com/cloudflare/cloudflared/quicktunnelauth"
++	"github.com/cloudflare/cloudflared/socksproxy"
+ )
+@@ -127,13 +128,34 @@ func RunQuickTunnel(sc *subcommandContext) error {
+ 		}
+ 	}
+ 
++	dialContext, proxyEnabled, err := socksproxy.NewDialContext(httpTimeout, nil)
++	if err != nil {
++		return errors.Wrap(err, "failed to configure cloudflared SOCKS5 proxy")
++	}
++
++	transport := &http.Transport{
++		DialContext:           dialContext,
++		TLSHandshakeTimeout:   httpTimeout,
++		ResponseHeaderTimeout: httpTimeout,
++	}
+ 	client := http.Client{
+-		Transport: &http.Transport{
+-			TLSHandshakeTimeout:   httpTimeout,
+-			ResponseHeaderTimeout: httpTimeout,
+-		},
++		Transport: transport,
+ 		Timeout: httpTimeout,
+ 	}
++
++	if proxyEnabled {
++		sc.log.Info().Msg("SOCKS5 proxy enabled; forcing Quick Tunnel transport to HTTP/2 over IPv4")
++		if err := sc.c.Set(flags.Protocol, "http2"); err != nil {
++			return errors.Wrap(err, "failed to force HTTP/2 for SOCKS5 proxy")
++		}
++		if err := sc.c.Set(flags.EdgeIpVersion, "4"); err != nil {
++			return errors.Wrap(err, "failed to force IPv4 edge addresses for SOCKS5 proxy")
++		}
++		if err := sc.c.Set(flags.NoPrechecks, "true"); err != nil {
++			return errors.Wrap(err, "failed to disable direct connectivity prechecks for SOCKS5 proxy")
++		}
++	}
++
+ 	reqBody := buildQuickTunnelRequestBody(isProtected)
+ 	req, err := http.NewRequest(http.MethodPost, fmt.Sprintf("%s/tunnel", sc.c.String("quick-service")), bytes.NewReader(reqBody))
+ 	if err != nil {
+diff --git a/edgediscovery/dial.go b/edgediscovery/dial.go
+--- a/edgediscovery/dial.go
++++ b/edgediscovery/dial.go
+@@ -7,4 +7,6 @@ import (
+ 	"time"
+ 
+ 	"github.com/pkg/errors"
++
++	"github.com/cloudflare/cloudflared/socksproxy"
+ )
+@@ -21,11 +23,11 @@ func DialEdge(
+ 	dialCtx, dialCancel := context.WithTimeout(ctx, timeout)
+ 	defer dialCancel()
+ 
+-	dialer := net.Dialer{}
+-	if localIP != nil {
+-		dialer.LocalAddr = &net.TCPAddr{IP: localIP, Port: 0}
++	dialContext, _, err := socksproxy.NewDialContext(timeout, localIP)
++	if err != nil {
++		return nil, newDialError(err, "SOCKS5 proxy configuration error")
+ 	}
+-	edgeConn, err := dialer.DialContext(dialCtx, "tcp", edgeTCPAddr.String())
++	edgeConn, err := dialContext(dialCtx, "tcp", edgeTCPAddr.String())
+ 	if err != nil {
+ 		return nil, newDialError(err, "DialContext error")
+ 	}
