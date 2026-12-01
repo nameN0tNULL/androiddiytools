@@ -1,0 +1,82 @@
+name: Build cloudflared SOCKS5 macOS arm64
+
+on:
+  push:
+    branches:
+      - cloudflared-socks5-build
+    paths:
+      - "cloudflared-socks5/**"
+      - ".github/workflows/build-cloudflared-socks5.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout build repository
+        uses: actions/checkout@v4
+
+      - name: Checkout cloudflared 2026.11.2
+        uses: actions/checkout@v4
+        with:
+          repository: cloudflare/cloudflared
+          ref: "2026.11.2"
+          path: upstream
+
+      - name: Set up Go from upstream go.mod
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: upstream/go.mod
+          cache-dependency-path: upstream/go.sum
+
+      - name: Verify and apply SOCKS5 patch
+        shell: bash
+        run: |
+          set -euxo pipefail
+          git -C upstream apply --check ../cloudflared-socks5/cloudflared-socks5-2026.11.2.patch
+          git -C upstream apply ../cloudflared-socks5/cloudflared-socks5-2026.11.2.patch
+          git -C upstream diff --check
+
+      - name: Compile changed packages
+        shell: bash
+        working-directory: upstream
+        run: |
+          set -euxo pipefail
+          go test ./socksproxy ./edgediscovery ./cmd/cloudflared/tunnel -run '^$'
+
+      - name: Build macOS Apple Silicon binary
+        shell: bash
+        working-directory: upstream
+        env:
+          CGO_ENABLED: "0"
+          GOOS: darwin
+          GOARCH: arm64
+        run: |
+          set -euxo pipefail
+          mkdir -p ../dist
+          go build -buildvcs=false -trimpath \
+            -o ../dist/cloudflared-socks5-darwin-arm64 \
+            ./cmd/cloudflared
+
+      - name: Inspect artifact
+        shell: bash
+        run: |
+          set -euxo pipefail
+          file dist/cloudflared-socks5-darwin-arm64
+          sha256sum dist/cloudflared-socks5-darwin-arm64 | tee dist/SHA256SUMS
+          test -s dist/cloudflared-socks5-darwin-arm64
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloudflared-socks5-darwin-arm64
+          path: |
+            dist/cloudflared-socks5-darwin-arm64
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
