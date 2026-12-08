@@ -1,0 +1,88 @@
+name: Gittyup 2.0.0 - Apple Silicon DMG
+on:
+  push:
+    branches: ['build/gittyup-2.0.0-arm64']
+    paths: ['.github/workflows/gittyup-arm64.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Verify native runner
+        run: test "$(uname -m)" = arm64
+      - name: Checkout upstream release
+        run: |
+          git clone --depth 1 --branch gittyup_v2.0.0 --recurse-submodules https://github.com/Murmele/Gittyup.git source
+          git -C source rev-parse HEAD
+      - name: Install Qt 6.6.0
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.6.0'
+          host: mac
+          target: desktop
+          arch: clang_64
+          install-deps: true
+      - name: Install build dependencies
+        run: |
+          brew list ninja >/dev/null 2>&1 || brew install ninja
+          brew list openssl@3 >/dev/null 2>&1 || brew install openssl@3
+          python3 -m venv "$RUNNER_TEMP/cmake-venv"
+          "$RUNNER_TEMP/cmake-venv/bin/pip" install 'cmake==3.31.6'
+          echo "$RUNNER_TEMP/cmake-venv/bin" >> "$GITHUB_PATH"
+      - name: Configure and build release
+        run: |
+          cmake -S source -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0 \
+            -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR" \
+            -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)" \
+            -DOPENSSL_USE_STATIC_LIBS=TRUE \
+            -DUSE_SYSTEM_LIBSSH2=OFF -DUSE_SSH:STRING=localbuild \
+            -DUSE_SYSTEM_QT=ON -DUPDATE_TRANSLATIONS=ON \
+            -DENABLE_TESTS=OFF -DENABLE_UPDATE_OVER_GUI=OFF
+          test "$(cat build/Version.txt)" = 2.0.0
+          cmake --build build --parallel 3
+      - name: Bundle and sign app
+        run: |
+          cmake --install build --prefix "$PWD/stage" --component Gittyup
+          test -d stage/gittyup.app
+          mv stage/gittyup.app stage/Gittyup.app
+          APP="$PWD/stage/Gittyup.app"
+          "$QT_ROOT_DIR/bin/macdeployqt" "$APP" \
+            -executable="$APP/Contents/MacOS/indexer" \
+            -executable="$APP/Contents/MacOS/relauncher" \
+            -always-overwrite -verbose=2
+          codesign --force --deep --sign - "$APP"
+          codesign --verify --deep --strict "$APP"
+          test "$(lipo -archs "$APP/Contents/MacOS/gittyup")" = arm64
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist" | grep -x '2.0.0'
+          while IFS= read -r -d '' binary; do
+            if file -b "$binary" | grep -q 'Mach-O'; then
+              echo "$binary: $(lipo -archs "$binary")"
+              lipo -verify_arch arm64 "$binary"
+              if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/homebrew/|/usr/local/|/Users/runner/)'; then
+                echo "Unexpected external dependency in $binary"
+                exit 1
+              fi
+            fi
+          done < <(find "$APP" -type f -print0)
+      - name: Create and verify DMG
+        run: |
+          mkdir -p dist disk
+          ditto stage/Gittyup.app disk/Gittyup.app
+          ln -s /Applications disk/Applications
+          hdiutil create -volname 'Gittyup 2.0.0' -srcfolder disk -format UDZO -ov dist/Gittyup-2.0.0-macos-arm64.dmg
+          hdiutil verify dist/Gittyup-2.0.0-macos-arm64.dmg
+          cd dist
+          shasum -a 256 Gittyup-2.0.0-macos-arm64.dmg > SHA256SUMS.txt
+      - name: Upload DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Gittyup-2.0.0-macos-arm64
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
