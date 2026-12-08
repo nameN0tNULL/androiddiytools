@@ -63,7 +63,7 @@ jobs:
           while IFS= read -r -d '' binary; do
             if file -b "$binary" | grep -q 'Mach-O'; then
               echo "$binary: $(lipo -archs "$binary")"
-              lipo -verify_arch arm64 "$binary"
+              lipo "$binary" -verify_arch arm64
               if otool -L "$binary" | grep -Eq '^[[:space:]]+(/opt/homebrew/|/usr/local/|/Users/runner/)'; then
                 echo "Unexpected external dependency in $binary"
                 exit 1
