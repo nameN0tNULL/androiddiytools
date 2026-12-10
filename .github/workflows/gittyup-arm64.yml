@@ -17,6 +17,197 @@ jobs:
         run: |
           git clone --depth 1 --branch gittyup_v2.0.0 --recurse-submodules https://github.com/Murmele/Gittyup.git source
           git -C source rev-parse HEAD
+      - name: Apply memory stability fixes to 2.0.0 source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          def change(file, old, new):
+              p = Path("source") / file
+              s = p.read_text()
+              assert s.count(old) == 1, f"Unexpected upstream source: {file}: {old[:80]}"
+              p.write_text(s.replace(old, new, 1))
+          
+          # Don't reopen a potentially huge previous session automatically on macOS.
+          change("src/app/Application.cpp",
+              '  parser.addOption({"no-translation", "Disable translation."});',
+              '''  parser.addOption({"no-translation", "Disable translation."});
+            parser.addOption({"restore-session", "Restore previous windows on macOS."});
+          #ifdef Q_OS_MAC
+            parser.addOption({"safe-start", "Start without restoring repositories."});
+          #endif''')
+          # Store the flag directly in QApplication's dynamic properties.
+          change("src/app/Application.cpp",
+              '  mPositionalArguments = parser.positionalArguments();',
+              '''  mPositionalArguments = parser.positionalArguments();
+          #ifdef Q_OS_MAC
+            setProperty("gittyupRestoreSession", parser.isSet("restore-session") &&
+                                                !parser.isSet("safe-start"));
+          #endif''')
+          change("src/app/Application.cpp",
+              '  // Save on exit.\n  MainWindow::setSaveWindowSettings(true);',
+              '''#ifdef Q_OS_MAC
+            // Avoid a runaway allocation when restoring a large or broken session.
+            // Explicitly opening a repository remains supported.
+            if (!property("gittyupRestoreSession").toBool())
+              return false;
+          #endif
+            // Save on exit.
+            MainWindow::setSaveWindowSettings(true);''')
+          # Explicit Fusion base avoids the macOS native style proxy path.
+          change("src/app/Theme.cpp",
+              '  Style(const Theme *theme) : mTheme(theme) {}',
+              '''  Style(const Theme *theme)
+          #ifdef Q_OS_MAC
+                : QProxyStyle("fusion"), mTheme(theme) {}
+          #else
+                : mTheme(theme) {}
+          #endif''')
+          # Keep the normal first-launch theme picker; test uses --theme Default.
+          # Release old hunk widgets, not merely their layout-item wrappers.
+          change("src/ui/DiffView/FileWidget.cpp",
+              '''  while ((child = mHunkLayout->takeAt(0)) != 0) {
+              delete child;
+            }''',
+              '''  mHunks.clear();
+            while ((child = mHunkLayout->takeAt(0)) != 0) {
+              delete child->widget();
+              delete child;
+            }''')
+          change("src/ui/DiffView/FileWidget.cpp",
+              '''  int hunksCount = mHunks.count();
+            while ((index < 0 || hunksCount <= index) && canFetchMore())
+              fetchMore();''',
+              '''  while ((index < 0 || mHunks.count() <= index) && canFetchMore()) {
+              if (fetchMore() <= 0)
+                break;
+            }''')
+          # Block synchronous recursive fetches triggered by scroll-bar/layout signals.
+          change("src/ui/DiffView/DiffView.h", '  bool mEnabled{true};',
+              '  bool mFetching{false};\n  bool mEnabled{true};')
+          change("src/ui/DiffView/DiffView.cpp", '#include <QScrollBar>',
+              '#include <QScrollBar>\n#include <QScopedValueRollback>')
+          change("src/ui/DiffView/DiffView.cpp", 'bool DiffView::canFetchMore() {',
+              'bool DiffView::canFetchMore() {\n  if (mFetching)\n    return false;')
+          change("src/ui/DiffView/DiffView.cpp",
+              'void DiffView::fetchMore(int fetchWidgets) {',
+              '''void DiffView::fetchMore(int fetchWidgets) {
+            if (mFetching)
+              return;
+            QScopedValueRollback<bool> fetching(mFetching, true);''')
+          change("src/ui/DiffView/DiffView.cpp",
+              '''      // Load hunk(s) and update scrollbar
+                QApplication::processEvents();
+          
+                // Running the eventloop may trigger a view refresh
+                if (mFiles.isEmpty())
+                  return;''',
+              '''      // Do not pump the event loop inside a partially updated view.
+                if (!fetchAll && addedWidgets >= fetchWidgets)
+                  return;''')
+          change("src/ui/DiffView/DiffView.cpp",
+              '''  // Finish layout.
+            if (mFiles.size() == mDiff.count()) {
+              // Add comments widget.
+              if (!mComments.comments.isEmpty())
+                layout->addWidget(new CommentWidget(mComments.comments, widget()));
+          
+              layout->addStretch();
+            }''',
+              '''  // Keep only one comments widget. setDiff already installs a spacer.
+            if (mFiles.size() == mDiff.count() && !mComments.comments.isEmpty()) {
+              if (!widget()->findChild<CommentWidget *>(QStringLiteral("gittyupDiffComments"),
+                                                        Qt::FindDirectChildrenOnly)) {
+                auto *comments = new CommentWidget(mComments.comments, widget());
+                comments->setObjectName(QStringLiteral("gittyupDiffComments"));
+                layout->insertWidget(layout->count() - 1, comments);
+              }
+            }''')
+          # Avoid unbounded duplicate-tab name disambiguation on session restoration.
+          change("src/ui/MainWindow.cpp", '  void increment() { ++mSections; }',
+              '''  bool increment() {
+              if (mSections >= mPath.count('/') + 1)
+                return false;
+              ++mSections;
+              return true;
+            }''')
+          change("src/ui/MainWindow.cpp",
+              '''        name.increment();
+                  names[name.name()].append(id);''',
+              '''        if (name.increment())
+                    names[name.name()].append(id);
+                  else
+                    tabs->setTabText(id, QStringLiteral("%1 [%2]").arg(key).arg(id + 1));''')
+          # Bound concurrent indexing on memory-constrained Apple Silicon machines.
+          change("src/index/Indexer/indexer.cpp",
+              '''  int numGabbers = std::min(4, std::max(1, QThread::idealThreadCount() / 2));
+            int numWorkers = QThread::idealThreadCount();''',
+              '''  int numGabbers = 1;
+            int numWorkers = std::min(2, std::max(1, QThread::idealThreadCount()));''')
+          change("src/index/Indexer/indexer.h",
+              'WorkerQueue<QPair<git::Commit, git::Diff>>(256);',
+              'WorkerQueue<QPair<git::Commit, git::Diff>>(4);')
+          change("src/index/Indexer/indexer.h",
+              'WorkerQueue<Intermediate>(256);',
+              'WorkerQueue<Intermediate>(4);')
+          # Backport the upstream cancellation fix (commit f382b335).
+          change("src/index/Indexer/common.h", 'extern bool canceled;',
+              'extern std::atomic_bool canceled;')
+          change("src/index/Indexer/common.h", '#include <QMap>', '#include <atomic>\n#include <QMap>')
+          change("src/index/Indexer/common.cpp", 'bool canceled = false;', 'std::atomic_bool canceled = false;')
+          change("src/index/Indexer/indexer.h", '#include <QThreadPool>', '#include <QThreadPool>\n#include <QThread>')
+          change("src/index/Indexer/indexer.h",
+              'class Indexer : public QObject, public QAbstractNativeEventFilter {',
+              'class Indexer : public QThread, public QAbstractNativeEventFilter {')
+          change("src/index/Indexer/indexer.h", '  bool start();\n  void finish();',
+              '  void run() override;')
+          change("src/index/Indexer/indexer.h", 'private:\n  void cancel();',
+              'private:\n  void finish();\n  void cancel();')
+          change("src/index/Indexer/indexer.cpp", ': QObject(parent), mIndex(index),', ': QThread(parent), mIndex(index),')
+          change("src/index/Indexer/indexer.cpp", 'bool Indexer::start() {', 'void Indexer::run() {')
+          change("src/index/Indexer/indexer.cpp", '  while (commit.isValid()) {', '  while (!canceled && commit.isValid()) {')
+          change("src/index/Indexer/indexer.cpp", '  finish();\n  return false;', '  finish();')
+          change("src/index/Indexer/indexer.cpp",
+              '''  if (canceled) {
+              QCoreApplication::exit(1);
+            }
+            QCoreApplication::quit();''', '')
+          change("src/index/Indexer/indexer.cpp",
+              '''void Indexer::cancel() {
+            canceled = true;
+            finish();
+          }''',
+              '''void Indexer::cancel() {
+            canceled = true;
+            mCommits.stop();
+            mDiffedCommits.stop();
+            mIntermediateQueue.stop();
+            mResults.stop();
+          }''')
+          change("src/index/WorkerQueue.h", '  void stop() {\n    mStop = true;',
+              '  void stop() {\n    {\n      QMutexLocker lock(&mMutex);\n      mStop = true;\n    }')
+          change("src/index/Indexer/main.cpp",
+              '  return indexer.start() ? app.exec() : 0;',
+              '''  QObject::connect(&indexer, &QThread::finished, &app,
+                             [&app] { app.exit(canceled ? 1 : 0); }, Qt::QueuedConnection);
+            indexer.start();
+            return app.exec();''')
+          # Fix a confirmed upstream libgit2 buffer leak (#999).
+          change("src/git/Repository.cpp",
+              '''  git_repository_message(&buf, d->repo);
+            return QString::fromUtf8(buf.ptr, buf.size);''',
+              '''  git_repository_message(&buf, d->repo);
+            QString msg = QString::fromUtf8(buf.ptr, buf.size);
+            git_buf_dispose(&buf);
+            return msg;''')
+          # Runtime health marker: emitted only once the actual GUI event loop runs.
+          change("src/app/Gittyup.cpp", '#include <QMessageBox>',
+              '#include <QMessageBox>\n#include <QTimer>')
+          change("src/app/Gittyup.cpp", '  return app.exec();',
+              '''  if (qEnvironmentVariableIsSet("GITTYUP_SMOKE_TEST"))
+              QTimer::singleShot(0, &app, [] { qInfo("Gittyup startup ready"); });
+            return app.exec();''')
+          PY
+          git -C source diff --check
       - name: Install Qt 6.6.0
         uses: jurplel/install-qt-action@v4
         with:
@@ -70,19 +261,77 @@ jobs:
               fi
             fi
           done < <(find "$APP" -type f -print0)
+      - name: Native GUI startup and repository memory regression test
+        run: |
+          mkdir -p dist
+          python3 - <<'PY'
+          import os, pathlib, signal, subprocess, tempfile, time
+          app = pathlib.Path("stage/Gittyup.app/Contents/MacOS/gittyup").resolve()
+          def memory_tree(pid):
+              output = subprocess.check_output(["ps", "-axo", "pid=,ppid=,rss="], text=True)
+              entries = [tuple(map(int, row.split())) for row in output.splitlines() if len(row.split()) == 3]
+              ids = {pid}
+              while True:
+                  more = {p for p, parent, rss in entries if parent in ids} - ids
+                  if not more: break
+                  ids |= more
+              return sum(rss for p, parent, rss in entries if p in ids)
+          with tempfile.TemporaryDirectory() as tmp:
+              root = pathlib.Path(tmp)
+              test_repo = root / "repo"
+              test_repo.mkdir()
+              def git(*args):
+                  subprocess.run(["git", "-C", str(test_repo), *args], check=True)
+              git("init", "-q")
+              git("config", "user.email", "ci@example.invalid")
+              git("config", "user.name", "Gittyup CI")
+              fixture = test_repo / "test.txt"
+              fixture.write_text("".join(f"line {i}\n" for i in range(1500)))
+              git("add", ".")
+              git("commit", "-qm", "initial")
+              fixture.write_text("".join(f"changed {i}\n" if i % 11 == 0 else f"line {i}\n" for i in range(1500)))
+              for name, args in [("startup", []), ("repository", [str(test_repo)])]:
+                  log = pathlib.Path("dist") / (name + "-smoke.log")
+                  env = dict(os.environ, GITTYUP_SMOKE_TEST="1")
+                  with log.open("w") as out:
+                      proc = subprocess.Popen([str(app), "--theme", "Default", *args], cwd=app.parent,
+                                              stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                              env=env, start_new_session=True)
+                      try:
+                          peak = 0
+                          for sec in range(60):
+                              if proc.poll() is not None:
+                                  raise RuntimeError(f"{name}: process exited with {proc.returncode}")
+                              rss = memory_tree(proc.pid)
+                              peak = max(peak, rss)
+                              print(f"{name}: {sec}s RSS={rss/1024:.1f} MiB", flush=True)
+                              if rss > 1024 * 1024:
+                                  raise RuntimeError(f"{name}: process tree RSS exceeded 1 GiB")
+                              time.sleep(1)
+                          if "Gittyup startup ready" not in log.read_text(errors="replace"):
+                              raise RuntimeError(f"{name}: GUI event loop did not start")
+                          print(f"{name}: peak {peak/1024:.1f} MiB")
+                      finally:
+                          try: os.killpg(proc.pid, signal.SIGTERM)
+                          except ProcessLookupError: pass
+                          try: proc.wait(timeout=5)
+                          except subprocess.TimeoutExpired:
+                              os.killpg(proc.pid, signal.SIGKILL)
+                              proc.wait()
+          PY
       - name: Create and verify DMG
         run: |
           mkdir -p dist disk
           ditto stage/Gittyup.app disk/Gittyup.app
           ln -s /Applications disk/Applications
-          hdiutil create -volname 'Gittyup 2.0.0' -srcfolder disk -format UDZO -ov dist/Gittyup-2.0.0-macos-arm64.dmg
-          hdiutil verify dist/Gittyup-2.0.0-macos-arm64.dmg
+          hdiutil create -volname 'Gittyup 2.0.0' -srcfolder disk -format UDZO -ov dist/Gittyup-2.0.0-macos-arm64-memoryfix.dmg
+          hdiutil verify dist/Gittyup-2.0.0-macos-arm64-memoryfix.dmg
           cd dist
-          shasum -a 256 Gittyup-2.0.0-macos-arm64.dmg > SHA256SUMS.txt
+          shasum -a 256 Gittyup-2.0.0-macos-arm64-memoryfix.dmg > SHA256SUMS.txt
       - name: Upload DMG
         uses: actions/upload-artifact@v4
         with:
-          name: Gittyup-2.0.0-macos-arm64
+          name: Gittyup-2.0.0-macos-arm64-memoryfix
           path: dist/*
           if-no-files-found: error
           retention-days: 30
