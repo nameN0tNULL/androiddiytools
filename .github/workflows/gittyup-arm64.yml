@@ -115,7 +115,7 @@ jobs:
             }''',
               '''  // Keep only one comments widget. setDiff already installs a spacer.
             if (mFiles.size() == mDiff.count() && !mComments.comments.isEmpty()) {
-              if (!widget()->findChild<CommentWidget *>(QStringLiteral("gittyupDiffComments"),
+              if (!widget()->findChild<QWidget *>(QStringLiteral("gittyupDiffComments"),
                                                         Qt::FindDirectChildrenOnly)) {
                 auto *comments = new CommentWidget(mComments.comments, widget());
                 comments->setObjectName(QStringLiteral("gittyupDiffComments"));
@@ -264,6 +264,8 @@ jobs:
       - name: Native GUI startup and repository memory regression test
         run: |
           mkdir -p dist
+          git config --global user.name "Gittyup CI"
+          git config --global user.email "ci@example.invalid"
           python3 - <<'PY'
           import os, pathlib, signal, subprocess, tempfile, time
           app = pathlib.Path("stage/Gittyup.app/Contents/MacOS/gittyup").resolve()
@@ -290,11 +292,11 @@ jobs:
               git("add", ".")
               git("commit", "-qm", "initial")
               fixture.write_text("".join(f"changed {i}\n" if i % 11 == 0 else f"line {i}\n" for i in range(1500)))
-              for name, args in [("startup", []), ("repository", [str(test_repo)])]:
+              for name, theme, args in [("startup", "Default", []), ("system-theme", "System", []), ("repository", "Default", [str(test_repo)])]:
                   log = pathlib.Path("dist") / (name + "-smoke.log")
                   env = dict(os.environ, GITTYUP_SMOKE_TEST="1")
                   with log.open("w") as out:
-                      proc = subprocess.Popen([str(app), "--theme", "Default", *args], cwd=app.parent,
+                      proc = subprocess.Popen([str(app), "--theme", theme, *args], cwd=app.parent,
                                               stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
                                               env=env, start_new_session=True)
                       try:
