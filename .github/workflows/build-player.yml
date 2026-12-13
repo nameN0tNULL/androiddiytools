@@ -27,7 +27,7 @@ jobs:
           gradle-version: '8.9'
       - name: Build ARMv7 APK
         working-directory: player
-        run: gradle --no-daemon :app:assembleDebug --stacktrace
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleDebug --stacktrace
       - name: Verify and package
         run: |
           mkdir -p out
