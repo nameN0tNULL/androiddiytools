@@ -11,6 +11,7 @@
     <queries>
         <package android:name="com.google.android.youtube.tv" />
         <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="local.tvlite.files" />
         <package android:name="org.smarttube.stable" />
         <package android:name="local.tvlite.player" />
         <package android:name="org.courville.nova" />

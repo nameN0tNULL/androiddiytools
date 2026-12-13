@@ -1,0 +1,5 @@
+# Files Lite
+
+Minimal Android TV file maintenance app, with native Views and SMB2/3 via jCIFS. No services, boot receivers, WebView, analytics, or periodic workers. User-triggered requests create and close their own SMB context. Backgrounding cancels the active request; completed operations are not undone. File copy uses a temporary destination and refuses existing target names. File move = copy then remove original, with an explicit confirmation. Folder creation and rename, plus local empty-folder deletion, are supported; SMB folder deletion and recursive folder copy/delete are intentionally omitted in the first release. Shared external storage only, no root or other apps' private data.
+
+Local sorting and containment logic adapted from WishiFiles FileOps.java, GPL-3.0, upstream commit 8ee0fb3728dae9a33d82497e8c1992b643531802: https://github.com/wishissue/wishifiles. The modified source in this directory is GPL-3.0; see LICENSE. The UI and SMB operations are newly written for TV Lite. jCIFS-ng retains its own LGPL license.

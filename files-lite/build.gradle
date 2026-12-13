@@ -1,0 +1,10 @@
+plugins { id 'com.android.application' version '8.7.3' }
+android {
+ namespace 'local.tvlite.files'
+ compileSdk 35
+ defaultConfig { applicationId 'local.tvlite.files'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1.0' }
+ sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src'] } }
+ compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+ packaging { resources { excludes += ['META-INF/DEPENDENCIES','META-INF/INDEX.LIST','META-INF/*.SF','META-INF/*.RSA','META-INF/*.DSA'] } }
+}
+dependencies { implementation 'eu.agno3.jcifs:jcifs-ng:2.1.10' }

@@ -2,7 +2,7 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
  namespace 'local.tvlite.home'
  compileSdk 34
- defaultConfig { applicationId 'local.tvlite.home5'; minSdk 26; targetSdk 34; versionCode 5; versionName '0.4.1'; ndk { abiFilters 'armeabi-v7a' } }
+ defaultConfig { applicationId 'local.tvlite.home6'; minSdk 26; targetSdk 34; versionCode 6; versionName '0.4.2'; ndk { abiFilters 'armeabi-v7a' } }
  sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; jniLibs.srcDirs = ['native/lib']; assets.srcDirs = ['native/assets'] } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  packaging { resources { excludes += ['META-INF/DEPENDENCIES','META-INF/LICENSE*','META-INF/NOTICE*'] } }

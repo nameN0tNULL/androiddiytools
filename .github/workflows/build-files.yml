@@ -1,0 +1,36 @@
+name: Build TV Lite Files APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [tv-lite-ci]
+    paths: ['files-lite/**', '.github/workflows/build-files.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Build and verify
+        working-directory: files-lite
+        run: |
+          gradle --no-daemon assembleDebug
+          mkdir -p out
+          cp build/outputs/apk/debug/files-lite-debug.apk out/TV-Lite-Files.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify out/TV-Lite-Files.apk
+          cd out && sha256sum TV-Lite-Files.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TV-Lite-Files
+          path: files-lite/out/
+          if-no-files-found: error
