@@ -39,7 +39,7 @@ public final class ProxyActivity extends Activity {
         Set<String> chosen=pref.getStringSet("apps",Collections.singleton("org.smarttube.stable"));
         LinkedHashMap<String,String> installed=new LinkedHashMap<>();
         String[] cats={Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER};
-        for(String cat:cats){Intent i=new Intent(Intent.ACTION_MAIN).addCategory(cat);for(ResolveInfo info:getPackageManager().queryIntentActivities(i,0)){String pkg=info.activityInfo.packageName;if(pkg.equals(getPackageName())||pkg.equals("local.tvlite.home")||pkg.equals("com.github.metacubex.clash.meta"))continue;installed.put(pkg,info.loadLabel(getPackageManager()).toString());}}
+        for(String cat:cats){Intent i=new Intent(Intent.ACTION_MAIN).addCategory(cat);for(ResolveInfo info:getPackageManager().queryIntentActivities(i,0)){String pkg=info.activityInfo.packageName;if(pkg.startsWith("local.tvlite.home")||pkg.equals("moe.shizuku.privileged.api")||pkg.equals("com.github.metacubex.clash.meta"))continue;installed.put(pkg,info.loadLabel(getPackageManager()).toString());}}
         for(String pkg:new String[]{"org.smarttube.stable","local.tvlite.player"})try{ApplicationInfo a=getPackageManager().getApplicationInfo(pkg,0);if(a.enabled)installed.put(pkg,pkg.equals("org.smarttube.stable")?"YouTube / SmartTube":"Player Lite (SMB)");}catch(Exception ignored){}
         for(Map.Entry<String,String> item:installed.entrySet()){CheckBox box=new CheckBox(this);box.setText(item.getValue()+"  ·  "+item.getKey());box.setChecked(chosen.contains(item.getKey()));apps.put(item.getKey(),box);row(root,box);}
         LinearLayout actions=new LinearLayout(this);
