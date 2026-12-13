@@ -51,8 +51,8 @@ replace(p,old,new)
 replace(p,'Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK','Intent.FLAG_ACTIVITY_NEW_TASK')
 # Preserve upstream confirmation UI and add explicit safe D-pad focus.
 p='manager/src/main/res/layout/confirmation_dialog.xml'
-replace(p,'android:id="@+id/button1"','android:id="@+id/button1"\n        android:focusable="true"\n        android:clickable="true"')
-replace(p,'android:id="@+id/button3"','android:id="@+id/button3"\n        android:focusable="true"\n        android:clickable="true"')
+replace(p,'android:id="@android:id/button1"','android:id="@android:id/button1"\n        android:focusable="true"\n        android:clickable="true"')
+replace(p,'android:id="@android:id/button3"','android:id="@android:id/button3"\n        android:focusable="true"\n        android:clickable="true"')
 p='manager/src/main/java/moe/shizuku/manager/authorization/RequestPermissionActivity.kt'
 replace(p,'\n        dialog.show()','\n        dialog.show()\n        binding.button3.requestFocus()')
 # Restore safe timeout bounds on loopback sockets. No changes to ADB authentication.

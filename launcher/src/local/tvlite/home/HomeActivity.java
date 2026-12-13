@@ -21,7 +21,8 @@ public final class HomeActivity extends Activity {
     private final ArrayList<App> apps=new ArrayList<>();
     private final LinkedHashMap<String,FrameLayout> tiles=new LinkedHashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
-    private final rikka.shizuku.Shizuku.OnBinderReceivedListener shizukuReady=()->ui.post(()->{if(resumed&&!isFinishing())HibernateService.maybeStart(this);});
+    private final rikka.shizuku.Shizuku.OnBinderReceivedListener shizukuReady=()->ui.post(this::resumeHibernateIfVisible);
+    private void resumeHibernateIfVisible(){if(resumed&&!isFinishing())HibernateService.maybeStart(this);}
     private final Set<String> hidden=new HashSet<>();
     private ArrayList<String> before;
     private boolean expanded=false,editing=false,wasExpanded=false,resumed=false,holding=false,longFired=false;
