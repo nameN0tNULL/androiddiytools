@@ -21,6 +21,7 @@ public final class HomeActivity extends Activity {
     private final ArrayList<App> apps=new ArrayList<>();
     private final LinkedHashMap<String,FrameLayout> tiles=new LinkedHashMap<>();
     private final Handler ui=new Handler(Looper.getMainLooper());
+    private final rikka.shizuku.Shizuku.OnBinderReceivedListener shizukuReady=()->ui.post(()->{if(resumed&&!isFinishing())HibernateService.maybeStart(this);});
     private final Set<String> hidden=new HashSet<>();
     private ArrayList<String> before;
     private boolean expanded=false,editing=false,wasExpanded=false,resumed=false,holding=false,longFired=false;
@@ -46,10 +47,11 @@ public final class HomeActivity extends Activity {
         IntentFilter filter=new IntentFilter();filter.addAction(Intent.ACTION_PACKAGE_ADDED);filter.addAction(Intent.ACTION_PACKAGE_REMOVED);filter.addAction(Intent.ACTION_PACKAGE_CHANGED);filter.addAction(Intent.ACTION_PACKAGE_REPLACED);filter.addDataScheme("package");
         if(Build.VERSION.SDK_INT>=33)registerReceiver(changes,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(changes,filter);
         reload();render("");
+        rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(shizukuReady);
     }
     @Override protected void onResume(){super.onResume();resumed=true;if(!editing){reload();render(focus);}ui.removeCallbacks(timeTick);ui.post(timeTick);HibernateService.maybeStart(this);}
     @Override protected void onPause(){resumed=false;ui.removeCallbacks(timeTick);cancelHold();super.onPause();}
-    @Override protected void onDestroy(){ui.removeCallbacksAndMessages(null);unregisterReceiver(changes);super.onDestroy();}
+    @Override protected void onDestroy(){rikka.shizuku.Shizuku.removeBinderReceivedListener(shizukuReady);ui.removeCallbacksAndMessages(null);unregisterReceiver(changes);super.onDestroy();}
     private void reload(){
         PackageManager pm=getPackageManager();LinkedHashMap<String,App> discovered=new LinkedHashMap<>();
         for(String cat:new String[]{Intent.CATEGORY_LEANBACK_LAUNCHER,Intent.CATEGORY_LAUNCHER}){
