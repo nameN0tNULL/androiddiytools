@@ -8,15 +8,19 @@ def replace(path,old,new):
     s=p.read_text()
     if s.count(old)!=1: raise SystemExit(f'Expected one matching anchor in {p}: {old[:70]}')
     p.write_text(s.replace(old,new,1))
-for f,dest in [('TvHomeActivity.kt','home'),('TvBootJob.kt','receiver'),('BootCompleteReceiver.kt','receiver')]:
+for f,dest in [('TvHomeActivity.kt','home'),('TvBootJob.kt','receiver'),('BootCompleteReceiver.kt','receiver'),('TvPairingAssistant.kt','adb')]:
     shutil.copyfile(overlay/f,src/dest/f)
+shutil.copyfile(overlay/'tv_pairing_accessibility.xml',root/'manager/src/main/res/xml/tv_pairing_accessibility.xml')
+shutil.copyfile(overlay/'tv_pairing_strings.xml',root/'manager/src/main/res/values/tv_pairing_strings.xml')
 replace('manager/src/main/java/moe/shizuku/manager/MainActivity.java','import moe.shizuku.manager.home.HomeActivity;','import moe.shizuku.manager.home.TvHomeActivity;')
 replace('manager/src/main/java/moe/shizuku/manager/MainActivity.java','extends HomeActivity','extends TvHomeActivity')
 replace('manager/src/main/AndroidManifest.xml','        <service\n            android:name=".adb.AdbPairingService"','        <service android:name=".receiver.TvBootJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="false"/>\n\n        <service\n            android:name=".adb.AdbPairingService"')
 replace('manager/src/main/AndroidManifest.xml','    <uses-permission android:name="android.permission.INTERNET" />','    <uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />')
 replace('manager/src/main/AndroidManifest.xml','android:name=".MainActivity"\n','android:name=".MainActivity"\n            android:screenOrientation="landscape"\n')
 replace('manager/build.gradle','applicationId "moe.shizuku.privileged.api"','applicationId "moe.shizuku.privileged.api"\n        ndk { abiFilters "armeabi-v7a" }')
-replace('build.gradle','versionName = "${baseVersionName}.r${gitCommitCount}.${gitCommitId}"','versionName = "13.6.0-tv.1"')
+replace('build.gradle','versionName = "${baseVersionName}.r${gitCommitCount}.${gitCommitId}"','versionName = "13.6.0-tv.2"')
+replace('build.gradle','versionCode = gitCommitCount','versionCode = gitCommitCount + 1')
+replace('manager/src/main/AndroidManifest.xml','        <service android:name=".receiver.TvBootJob"','        <service android:name=".adb.TvPairingAssistant" android:label="@string/tv_pairing_accessibility_label" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">\n            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>\n            <meta-data android:name="android.accessibilityservice" android:resource="@xml/tv_pairing_accessibility"/>\n        </service>\n        <service android:name=".receiver.TvBootJob"')
 # Keep the normal system trust and expiration policies; never enable legacy USB/TCP debugging as a side effect.
 p='manager/src/main/java/moe/shizuku/manager/home/AdbDialogFragment.kt'
 replace(p,'            Settings.Global.putInt(cr, Settings.Global.ADB_ENABLED, 1)\n','')

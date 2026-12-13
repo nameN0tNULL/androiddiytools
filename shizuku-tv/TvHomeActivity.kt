@@ -20,6 +20,7 @@ import android.widget.Toast
 import moe.shizuku.manager.ShizukuSettings
 import moe.shizuku.manager.app.AppActivity
 import moe.shizuku.manager.adb.AdbPairingTutorialActivity
+import moe.shizuku.manager.adb.TvPairingAssistant
 import moe.shizuku.manager.management.ApplicationManagementActivity
 import moe.shizuku.manager.receiver.TvBootJob
 import rikka.shizuku.Shizuku
@@ -62,13 +63,16 @@ open class TvHomeActivity : AppActivity() {
         root.addView(state)
         fun add(b: Button) { root.addView(b, LinearLayout.LayoutParams(-1, dp(55)).apply { bottomMargin = dp(7) }) }
         start = button("无线调试启动") { if (android.os.Build.VERSION.SDK_INT >= 30) AdbDialogFragment().show(supportFragmentManager) else Toast.makeText(this,"需要 Android 11 或以上",Toast.LENGTH_LONG).show() }; add(start)
-        add(button("无线调试配对（输入端口和六位配对码）") {
-            if (android.os.Build.VERSION.SDK_INT >= 30) AdbPairDialogFragment().show(supportFragmentManager)
+        add(button("无线调试配对 · 电视单屏助手") {
+            AlertDialog.Builder(this).setTitle("使用电视配对助手？")
+                .setMessage("请在系统无障碍设置中启用 Shizuku TV 配对助手，再用遥控器打开无线调试的配对码窗口。助手仅在本次配对时读取该系统窗口，完成或两分钟超时后关闭，不保存配对码。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("继续"){_,_->TvPairingAssistant.request(this)}.show()
         })
         add(button("系统开发者选项") { try { startActivity(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS)) } catch (_: Exception) { Toast.makeText(this,"请从系统设置打开开发者选项",Toast.LENGTH_LONG).show() } })
         add(button("应用授权管理") { if (Shizuku.pingBinder()) startActivity(Intent(this, ApplicationManagementActivity::class.java)) else Toast.makeText(this,"请先启动 Shizuku",Toast.LENGTH_SHORT).show() })
         auto = button("开机自动启动") { toggleAuto() }; add(auto)
-        add(button("配对帮助 / 官方通知配对") { if (android.os.Build.VERSION.SDK_INT >= 30) startActivity(Intent(this, AdbPairingTutorialActivity::class.java)) })
+        add(button("手动配对 / 官方配对帮助") { if (android.os.Build.VERSION.SDK_INT >= 30) AlertDialog.Builder(this).setItems(arrayOf("手动输入端口和配对码","官方通知配对")){_,which->if(which==0) AdbPairDialogFragment().show(supportFragmentManager) else startActivity(Intent(this, AdbPairingTutorialActivity::class.java))}.show() })
         add(button("停止 Shizuku") { AlertDialog.Builder(this).setTitle("停止 Shizuku？").setMessage("依赖 Shizuku 的应用休眠将暂停。").setNegativeButton("取消",null).setPositiveButton("停止"){_,_-> try{if(Shizuku.pingBinder()) Shizuku.exit()}catch(_:Exception){}; refresh()}.show() })
         Shizuku.addBinderReceivedListenerSticky(received)
         Shizuku.addBinderDeadListener(dead)
@@ -88,6 +92,12 @@ open class TvHomeActivity : AppActivity() {
         }
         AlertDialog.Builder(this).setTitle("启用开机自动启动？").setMessage("仅在已信任 Wi-Fi 和有效无线调试配对下启动。开机时会尝试恢复无线调试；不设置固定端口，不延长 ADB 授权有效期。").setNegativeButton("取消",null).setPositiveButton("启用"){_,_->TvBootJob.setEnabled(this,true);refresh()}.show()
     }
-    override fun onResume() { super.onResume(); refresh() }
+    private fun onPairingComplete() {
+        if(supportFragmentManager.isStateSaved || !TvPairingAssistant.consumeCompleted()) return
+        if(android.os.Build.VERSION.SDK_INT>=30 && !Shizuku.pingBinder()) AdbDialogFragment().show(supportFragmentManager)
+        refresh()
+    }
+    override fun onNewIntent(intent: Intent) { super.onNewIntent(intent); setIntent(intent); window.decorView.post{onPairingComplete()} }
+    override fun onResume() { super.onResume(); refresh(); window.decorView.post{onPairingComplete()} }
     override fun onDestroy() { Shizuku.removeBinderReceivedListener(received);Shizuku.removeBinderDeadListener(dead);super.onDestroy() }
 }

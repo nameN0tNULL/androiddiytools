@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tv_pairing_accessibility_label">Shizuku TV 配对助手</string>
+    <string name="tv_pairing_accessibility_description">仅在您主动发起无线调试配对时识别电视系统配对窗口。配对仅在本机完成，不保存配对码；完成或超时后自动停用。</string>
+</resources>
