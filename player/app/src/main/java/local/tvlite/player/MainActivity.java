@@ -44,7 +44,93 @@ public class MainActivity extends Activity {
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(16);b.setTextColor(Color.WHITE);b.setBackground(bg(0xff283548));b.setFocusable(true);b.setOnFocusChangeListener((v,f)->{v.setBackground(bg(f?0xff477ab5:0xff283548));v.animate().scaleX(f?1.035f:1f).scaleY(f?1.035f:1f).setDuration(120).start();});b.setOnClickListener(v->action.run());return b;}
     private void row(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.setMargins(0,dp(5),0,dp(5));l.addView(v,p);}
     private EditText field(LinearLayout l,String hint,String value,boolean secret){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xffa8b5c9);e.setTextSize(17);if(secret)e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);row(l,e);return e;}
-    private void showConnect(){playingScreen=false;generation++;LinearLayout l=page("Player Lite  ·  SMB");android.content.SharedPreferences pref=getPreferences(0);EditText host=field(l,"服务器地址（IP 或主机名）",pref.getString("host",""),false);EditText share=field(l,"共享名称 / 子目录",pref.getString("share",""),false);EditText u=field(l,"用户名（访客可留空）",pref.getString("user",""),false);EditText p=field(l,"密码（仅本次会话）",password,true);status=text("SMB2/3 · 只读 · 无媒体库扫描",14);row(l,button("连接共享",()->{String h=host.getText().toString().trim(),s=share.getText().toString().trim();if(!h.matches("[A-Za-z0-9.-]+")||s.isEmpty()){status.setText("请输入有效服务器和共享名称");return;}StringBuilder path=new StringBuilder("smb://"+h+"/");for(String part:s.split("/")){if(part.isEmpty()||part.equals(".")||part.equals("..")){status.setText("共享路径无效");return;}path.append(Uri.encode(part)).append('/');}String login=u.getText().toString().trim();domain="";user=login;if(login.contains("\\")){String[] split=login.split("\\\\",2);domain=split[0];user=split[1];}password=p.getText().toString();pref.edit().putString("host",h).putString("share",s).putString("user",login).apply();root=path.toString();browse(root);}));l.addView(status);}
+    private void showConnect(){
+        playingScreen=false;generation++;
+        LinearLayout l=page("Player Lite  ·  SMB");
+        android.content.SharedPreferences pref=getPreferences(0);
+        EditText host=field(l,"服务器地址（IP 或主机名）",pref.getString("host",""),false);
+        EditText share=field(l,"共享名称 / 子目录",pref.getString("share",""),false);
+        EditText u=field(l,"用户名（访客可留空）",pref.getString("user",""),false);
+        EditText p=field(l,"密码（仅本次会话）",password,true);
+        status=text("SMB2/3 · 只读 · 无媒体库扫描",14);
+        LinearLayout tools=new LinearLayout(this); tools.setOrientation(0);
+        Button scan=button("扫描局域网 SMB",()->scanLan(host,share,u,p));
+        tools.addView(scan,new LinearLayout.LayoutParams(0,dp(48),1));
+        Button shares=button("浏览共享目录",()->listShares(host,share,u,p));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,dp(48),1);sp.leftMargin=dp(12);tools.addView(shares,sp);
+        row(l,tools);
+        row(l,button("连接共享",()->{
+            String h=host.getText().toString().trim(),s=share.getText().toString().trim();
+            if(!validHost(h)||s.isEmpty()){status.setText("请输入有效服务器和共享名称");return;}
+            StringBuilder path=new StringBuilder("smb://"+h+"/");
+            for(String part:s.split("/")){if(part.isEmpty()||part.equals(".")||part.equals("..")){status.setText("共享路径无效");return;}path.append(Uri.encode(part)).append('/');}
+            String login=u.getText().toString().trim();domain="";user=login;
+            if(login.contains("\\")){String[] split=login.split("\\\\",2);domain=split[0];user=split[1];}
+            password=p.getText().toString();closeSmb();
+            pref.edit().putString("host",h).putString("share",s).putString("user",login).apply();
+            root=path.toString();browse(root);
+        }));
+        l.addView(status);scan.requestFocus();
+    }
+    private boolean validHost(String host){return host.matches("[A-Za-z0-9.-]+")&&!host.startsWith(".")&&!host.endsWith(".");}
+    private Future<?> discovery;
+    private AlertDialog discoveryDialog;
+    private void cancelDiscovery(){
+        if(discovery!=null){discovery.cancel(true);discovery=null;}
+        if(discoveryDialog!=null){discoveryDialog.dismiss();discoveryDialog=null;}
+    }
+    private void scanLan(EditText host,EditText share,EditText u,EditText p){
+        cancelDiscovery();
+        final int token=++generation;
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle("扫描局域网 SMB")
+            .setMessage("正在检测本机所在 IPv4 网段的 SMB 端口（TCP 445）…")
+            .setNegativeButton("取消",(d,w)->{generation++;cancelDiscovery();}).create();
+        progress.setOnCancelListener(d->{generation++;cancelDiscovery();});
+        discoveryDialog=progress;progress.show();
+        discovery=io.submit(()->{
+            try{
+                List<String> found=LanScanner.scan(this);
+                ui.post(()->{
+                    if(token!=generation||isFinishing()||isDestroyed())return;
+                    progress.dismiss();discoveryDialog=null;discovery=null;
+                    if(found.isEmpty()){status.setText("未发现 TCP 445 开放的设备，可手动输入地址");return;}
+                    String[] labels=found.toArray(new String[0]);
+                    AlertDialog choices=new AlertDialog.Builder(this).setTitle("发现 "+found.size()+" 个可能的 SMB 服务器")
+                        .setItems(labels,(d,i)->{
+                            String ip=found.get(i);
+                            if(!ip.equals(host.getText().toString().trim())){share.setText("");u.setText("");p.setText("");}
+                            host.setText(ip);share.requestFocus();
+                            status.setText("已选择 "+ip+"，可浏览共享目录或手动输入");
+                        }).setNegativeButton("关闭",null).create();
+                    discoveryDialog=choices;choices.show();
+                });
+            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){progress.dismiss();discoveryDialog=null;discovery=null;status.setText("扫描不可用，请确认 Wi-Fi 或有线网络已连接");}});}
+        });
+    }
+    private void listShares(EditText host,EditText share,EditText u,EditText p){
+        String h=host.getText().toString().trim(), login=u.getText().toString().trim(), secret=p.getText().toString();
+        if(!validHost(h)){status.setText("请先选择或输入服务器");return;}
+        cancelDiscovery();int token=++generation;
+        AlertDialog progress=new AlertDialog.Builder(this).setTitle("浏览共享目录").setMessage("正在读取 "+h+" 的共享列表…")
+            .setNegativeButton("取消",(d,w)->{generation++;cancelDiscovery();}).create();
+        progress.setOnCancelListener(d->{generation++;cancelDiscovery();});discoveryDialog=progress;progress.show();
+        discovery=io.submit(()->{
+            try{
+                Properties opts=new Properties();opts.setProperty("jcifs.smb.client.minVersion","SMB202");opts.setProperty("jcifs.smb.client.maxVersion","SMB311");opts.setProperty("jcifs.smb.client.connTimeout","5000");opts.setProperty("jcifs.smb.client.responseTimeout","8000");
+                String dom="",name=login;if(login.contains("\\")){String[] split=login.split("\\\\",2);dom=split[0];name=split[1];}
+                CIFSContext base=new BaseContext(new PropertyConfiguration(opts));
+                CIFSContext context=base.withCredentials(new NtlmPasswordAuthenticator(dom,name,secret));
+                ArrayList<String> names=new ArrayList<>();
+                try(SmbFile server=new SmbFile("smb://"+h+"/",context)){
+                    for(SmbFile f:server.listFiles()){try(SmbFile item=f){String n=item.getName();if(n.endsWith("/"))n=n.substring(0,n.length()-1);if(item.getType()==jcifs.SmbConstants.TYPE_SHARE&&!n.endsWith("$"))names.add(n);}}
+                }finally{context.close();}
+                Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
+                ui.post(()->{if(token!=generation||isFinishing()||isDestroyed())return;progress.dismiss();discoveryDialog=null;discovery=null;
+                    if(names.isEmpty()){status.setText("没有可列出的共享，请手动输入共享名称");return;}
+                    AlertDialog choices=new AlertDialog.Builder(this).setTitle("选择共享目录").setItems(names.toArray(new String[0]),(d,i)->{share.setText(names.get(i));status.setText("已选择共享，点击连接共享");}).setNegativeButton("取消",null).create();discoveryDialog=choices;choices.show();});
+            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){progress.dismiss();discoveryDialog=null;discovery=null;status.setText("无法列出共享，请检查账号密码，或手动输入共享名称");}});}
+        });
+    }
     private boolean isVideo(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|mpg|mpeg|wmv|flv|vob)$");}
     private boolean isSub(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(srt|ass|ssa|sub|idx|vtt|sup)$");}
     private void connectIfNeeded() throws Exception {if(smb!=null)return;Properties p=new Properties();p.setProperty("jcifs.smb.client.minVersion","SMB202");p.setProperty("jcifs.smb.client.maxVersion","SMB311");p.setProperty("jcifs.smb.client.connTimeout","8000");p.setProperty("jcifs.smb.client.responseTimeout","12000");BaseContext base=new BaseContext(new PropertyConfiguration(p));smb=base.withCredentials(new NtlmPasswordAuthenticator(domain,user,password));}
@@ -65,6 +151,6 @@ public class MainActivity extends Activity {
     private void stopAndBrowse(){playingScreen=false;generation++;releasePlayer();showFiles();}
     @Override public boolean onKeyDown(int code,KeyEvent event){if(playingScreen&&player!=null){if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){toggle();return true;}if(code==KeyEvent.KEYCODE_MEDIA_REWIND){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD){seek(10000);return true;}if(controls.getVisibility()!=View.VISIBLE){if(code==KeyEvent.KEYCODE_DPAD_CENTER){toggle();return true;}if(code==KeyEvent.KEYCODE_DPAD_LEFT){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_RIGHT){seek(10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_DPAD_UP){controls.setVisibility(View.VISIBLE);controls.findFocus();return true;}}}return super.onKeyDown(code,event);}
     @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){folder="";closeSmb();showConnect();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else super.onBackPressed();}
-    @Override protected void onStop(){super.onStop();if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
-    @Override protected void onDestroy(){generation++;releasePlayer();closeSmb();io.shutdown();super.onDestroy();}
+    @Override protected void onStop(){super.onStop();if(discovery!=null||discoveryDialog!=null){generation++;cancelDiscovery();}if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
+    @Override protected void onDestroy(){generation++;cancelDiscovery();releasePlayer();closeSmb();io.shutdown();super.onDestroy();}
 }

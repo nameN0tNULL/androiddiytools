@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [tv-lite-ci]
+    paths: ['launcher/**', '.github/workflows/build-launcher.yml']
 permissions:
   contents: read
 jobs:
