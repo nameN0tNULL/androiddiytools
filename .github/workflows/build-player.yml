@@ -1,0 +1,38 @@
+name: Build TV Lite Player APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [tv-lite-ci]
+    paths: ['player/**', '.github/workflows/build-player.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: SDK
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build ARMv7 APK
+        working-directory: player
+        run: gradle --no-daemon :app:assembleDebug --stacktrace
+      - name: Verify and package
+        run: |
+          mkdir -p out
+          cp player/app/build/outputs/apk/debug/app-debug.apk out/TV-Lite-Player-armv7.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose out/TV-Lite-Player-armv7.apk
+          unzip -l out/TV-Lite-Player-armv7.apk | grep 'lib/armeabi-v7a/libvlc'
+          cd out && sha256sum TV-Lite-Player-armv7.apk > SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TV-Lite-Player-armv7
+          path: out/
+          if-no-files-found: error
