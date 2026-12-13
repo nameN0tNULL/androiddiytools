@@ -2,9 +2,9 @@ plugins { id 'com.android.application' version '8.7.3' }
 android {
  namespace 'local.tvlite.home'
  compileSdk 34
- defaultConfig { applicationId 'local.tvlite.home7'; minSdk 26; targetSdk 34; versionCode 7; versionName '0.4.3'; ndk { abiFilters 'armeabi-v7a' } }
- sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; jniLibs.srcDirs = ['native/lib']; assets.srcDirs = ['native/assets'] } }
+ defaultConfig { applicationId 'local.tvlite.home7'; minSdk 26; targetSdk 34; versionCode 8; versionName '0.5.0'; ndk { abiFilters 'armeabi-v7a' } }
+ sourceSets { main { manifest.srcFile 'AndroidManifest.xml'; java.srcDirs = ['src']; jniLibs.srcDirs = ['native/lib']; assets.srcDirs = ['native/assets'] }; test { java.srcDirs = ['tests'] } }
  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
  packaging { resources { excludes += ['META-INF/DEPENDENCIES','META-INF/LICENSE*','META-INF/NOTICE*'] } }
 }
-dependencies { implementation 'dev.rikka.shizuku:api:13.1.5'; implementation 'dev.rikka.shizuku:provider:13.1.5' }
+dependencies { testImplementation 'junit:junit:4.13.2'; implementation 'dev.rikka.shizuku:api:13.1.5'; implementation 'dev.rikka.shizuku:provider:13.1.5' }
