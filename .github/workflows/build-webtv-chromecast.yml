@@ -1,0 +1,136 @@
+name: WebTV Chromecast 4K Android 14
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [webtv-chromecast]
+    paths:
+      - '.github/workflows/build-webtv-chromecast.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: full
+            task: assembleLeanbackFullArmeabi_v7aDebug
+          - edition: lite
+            task: assembleLeanbackLiteUniversalDebug
+    env:
+      UPSTREAM_SHA: 515b527f8985fb2de63b8d7f13af819b6a6dc5b9
+      EDITION: ${{ matrix.edition }}
+      BUILD_TASK: ${{ matrix.task }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools platforms;android-37.0 build-tools;37.0.0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - name: Fetch WebTV v5.17.13 source
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/motao123/webtv.git
+          git -C upstream fetch --depth=1 origin "$UPSTREAM_SHA"
+          git -C upstream checkout --detach FETCH_HEAD
+          git -C upstream submodule update --init --recursive --depth=1
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > upstream/local.properties
+      - name: Apply Chromecast Cinema profile
+        working-directory: upstream
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import os, re
+          import xml.etree.ElementTree as ET
+          edition = os.environ["EDITION"]
+          def change(path, old, new, count=None):
+              p = Path(path)
+              s = p.read_text(encoding="utf-8")
+              if old not in s or (count is not None and s.count(old) != count):
+                  raise SystemExit(f"Patch mismatch: {p}: {old}")
+              p.write_text(s.replace(old,new), encoding="utf-8")
+          # Independent app IDs allow original WebTV and both previews to coexist.
+          change("app/build.gradle", 'applicationId "com.fongmi.android.tv"', f'applicationId "com.webtv.cinema.chromecast.{edition}"', 1)
+          # Upstream only injects MPV assets for full arm64. Avoid offering it in our v7 build.
+          change("app/build.gradle", 'buildConfigField "boolean", "FEATURE_MPV", "true"', 'buildConfigField "boolean", "FEATURE_MPV", "false"', 1)
+          # Both editions are deliberately TV-only. Keep upstream target SDK and trust checks.
+          if edition == "lite":
+              change("app/build.gradle", 'ndk { abiFilters "arm64-v8a", "armeabi-v7a" }', 'ndk { abiFilters "armeabi-v7a" }', 1)
+          for p in Path("app/src").glob("*/res/values*/strings.xml"):
+              s = p.read_text(encoding="utf-8")
+              s2 = re.sub(r'(<string name="app_name">)[^<]*(</string>)', lambda m: m[1] + ("WebTV Cinema" if edition == "full" else "WebTV Cinema Lite") + m[2], s)
+              if s2 != s:
+                  ET.fromstring(s2)
+                  p.write_text(s2, encoding="utf-8")
+          base = Path("app/src/main/java/com/fongmi/android/tv/setting")
+          p = base / "KernelPerformanceSetting.java"
+          change(p, "putPreload(kernel, true);", "putPreload(kernel, false);", 2)
+          change(p, "putPreloadSizeMb(kernel, 512);", "putPreloadSizeMb(kernel, PreloadSetting.MIN_SIZE_MB);", 2)
+          change(p, "putBackBufferOption(kernel, 2);", "putBackBufferOption(kernel, 0);", 1)
+          change(p, "putPlayCacheOption(kernel, 2);", "putPlayCacheOption(kernel, 0);", 1)
+          # Use a simple GPU-cheap gradient and preserve all ViewBinding IDs and focus paths.
+          r = Path("app/src/leanback/res")
+          bg = r / "drawable/cinema_cast_background.xml"
+          bg.write_text('<shape xmlns:android="http://schemas.android.com/apk/res/android"><gradient android:angle="315" android:startColor="#172433" android:centerColor="#10151E" android:endColor="#090B10"/></shape>', encoding="utf-8")
+          panel = r / "drawable/cinema_cast_panel.xml"
+          panel.write_text('<shape xmlns:android="http://schemas.android.com/apk/res/android"><solid android:color="#B3232C39"/><corners android:radius="16dp"/><stroke android:width="1dp" android:color="#334B6075"/></shape>', encoding="utf-8")
+          home = r / "layout/activity_home.xml"
+          change(home, 'android:orientation="vertical">', 'android:orientation="vertical" android:background="@drawable/cinema_cast_background">', 1)
+          change(home, 'android:animateLayoutChanges="true"', 'android:animateLayoutChanges="false" android:background="@drawable/cinema_cast_panel" android:layout_marginStart="16dp" android:layout_marginEnd="16dp" android:layout_marginTop="8dp"', 1)
+          for name in ("shape_vod_focused.xml", "shape_chip_focused.xml"):
+              p = r / "drawable" / name
+              change(p, 'android:color="@color/white"', 'android:color="#91C9FF"', 1)
+              change(p, 'android:width="1.5dp"', 'android:width="2dp"', 1)
+              ET.parse(p)
+          for p in (home, bg, panel):
+              ET.parse(p)
+          print("Chromecast patch applied: ARMv7, reduced preload/cache, Cinema TV palette.")
+          PY
+      - name: Compile Android TV APK
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          python3.10 --version
+          ./gradlew --no-daemon --stacktrace ":app:$BUILD_TASK"
+      - name: Verify APK and collect corresponding source changes
+        run: |
+          mkdir -p dist
+          mapfile -t apks < <(find upstream/app/build/outputs/apk -type f -name '*.apk')
+          test "${#apks[@]}" -eq 1
+          apk="dist/WebTV-Cinema-5.17.13-Chromecast4K-Android14-${EDITION}-armeabi-v7a.apk"
+          cp "${apks[0]}" "$apk"
+          python - "$apk" <<'PY'
+          import sys, zipfile
+          with zipfile.ZipFile(sys.argv[1]) as z:
+              abis = {n.split('/')[1] for n in z.namelist() if n.startswith('lib/') and n.endswith('.so')}
+              print("APK ABIs:", abis)
+              assert abis == {'armeabi-v7a'}, abis
+          PY
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose "$apk"
+          "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" > dist/APK-INFO.txt
+          grep -q "package: name='com.webtv.cinema.chromecast.$EDITION'" dist/APK-INFO.txt
+          grep -q "leanback-launchable-activity" dist/APK-INFO.txt
+          git -C upstream add -N app/src/leanback/res/drawable/cinema_cast_background.xml app/src/leanback/res/drawable/cinema_cast_panel.xml
+          git -C upstream diff --binary > dist/chromecast-source.patch
+          cp upstream/LICENSE.md dist/LICENSE.md
+          printf 'https://github.com/motao123/webtv/tree/%s\n' "$UPSTREAM_SHA" > dist/UPSTREAM.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WebTV-Cinema-Chromecast4K-${{ matrix.edition }}-armv7
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
