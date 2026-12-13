@@ -32,14 +32,23 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --channel=3 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.13113456'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Prepare temporary CI signing key
+      - name: Prepare persistent CI signing key
         working-directory: upstream-shizuku
         shell: bash
+        env:
+          SHIZUKU_SIGNING_KEYSTORE_B64: ${{ secrets.SHIZUKU_SIGNING_KEYSTORE_B64 }}
+          SHIZUKU_SIGNING_PASSWORD: ${{ secrets.SHIZUKU_SIGNING_PASSWORD }}
         run: |
+          set -euo pipefail
           umask 077
-          SIGNING_PASSWORD="$(openssl rand -hex 24)"
+          if [[ -z "$SHIZUKU_SIGNING_KEYSTORE_B64" || -z "$SHIZUKU_SIGNING_PASSWORD" ]]; then
+            echo '::error::Configure both Shizuku signing repository secrets before building.'
+            exit 1
+          fi
+          export SIGNING_PASSWORD="$SHIZUKU_SIGNING_PASSWORD"
           echo "::add-mask::$SIGNING_PASSWORD"
-          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/shizuku-tv-ci.p12" -alias tv-lite-ci -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=TV Lite CI' -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD"
+          printf '%s' "$SHIZUKU_SIGNING_KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/shizuku-tv-ci.p12"
+          keytool -list -storetype PKCS12 -keystore "$RUNNER_TEMP/shizuku-tv-ci.p12" -alias tv-lite-ci -storepass:env SIGNING_PASSWORD >/dev/null
           printf 'KEYSTORE_FILE=%s\nKEYSTORE_PASSWORD=%s\nKEYSTORE_ALIAS=tv-lite-ci\nKEYSTORE_ALIAS_PASSWORD=%s\n' "$RUNNER_TEMP/shizuku-tv-ci.p12" "$SIGNING_PASSWORD" "$SIGNING_PASSWORD" > signing.properties
       - name: Build ARMv7 release
         working-directory: upstream-shizuku
@@ -52,7 +61,8 @@ jobs:
           APK="$(find upstream-shizuku/manager/build/outputs/apk/release -name '*.apk' -print -quit)"
           test -n "$APK"
           cp "$APK" out/Shizuku-TV-armv7.apk
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs out/Shizuku-TV-armv7.apk
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs out/Shizuku-TV-armv7.apk | tee "$RUNNER_TEMP/shizuku-signing-check.txt"
+          grep -Fi 'Signer #1 certificate SHA-256 digest: ed28677ec8acea3327d3ed4d69b379bbe799bd3a170f4d06367edd593a6227da' "$RUNNER_TEMP/shizuku-signing-check.txt"
           unzip -l out/Shizuku-TV-armv7.apk | grep 'lib/armeabi-v7a/libshizuku.so'
           cd out; sha256sum Shizuku-TV-armv7.apk > SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
@@ -60,3 +70,7 @@ jobs:
           name: Shizuku-TV-armv7
           path: out/
           if-no-files-found: error
+      - name: Remove signing material
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/shizuku-tv-ci.p12" upstream-shizuku/signing.properties "$RUNNER_TEMP/shizuku-signing-check.txt"
