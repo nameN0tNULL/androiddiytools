@@ -309,7 +309,35 @@ public class MainActivity extends Activity {
     }
     private void playbackDialog(AlertDialog d){trackMenu=true;ui.removeCallbacks(hideLater);d.setOnDismissListener(v->{trackMenu=false;immersive();showControls(false);});d.show();if(d.getWindow()!=null)d.getWindow().setBackgroundDrawable(bg(0xff20242b));}
     private void subtitleMenu(){playbackDialog(new AlertDialog.Builder(this).setTitle("字幕").setItems(new String[]{"字幕轨道","选择外挂字幕"},(d,i)->ui.post(()->{if(i==0)tracks(true);else manualSubtitle();})).setNegativeButton("返回",null).create());}
-    private void moreMenu(){playbackDialog(new AlertDialog.Builder(this).setTitle("播放选项").setItems(new String[]{"字幕","音轨","退出播放"},(d,i)->ui.post(()->{if(i==0)subtitleMenu();else if(i==1)tracks(false);else stopAndBrowse();})).setNegativeButton("返回",null).create());}
+    private void moreMenu(){playbackDialog(new AlertDialog.Builder(this).setTitle("播放选项").setItems(new String[]{"跳转到时间","字幕","音轨","退出播放"},(d,i)->ui.post(()->{if(!playingScreen||player==null)return;if(i==0)jumpToTime();else if(i==1)subtitleMenu();else if(i==2)tracks(false);else stopAndBrowse();})).setNegativeButton("返回",null).create());}
+    private void jumpToTime(){
+        if(player==null||!player.isSeekable()||player.getLength()<=0){Toast.makeText(this,"当前影片暂不支持时间跳转",Toast.LENGTH_SHORT).show();return;}
+        final MediaPlayer session=player;final long duration=session.getLength();
+        final SeekTime selected=new SeekTime(duration,pendingSeek>=0?pendingSeek:session.getTime());
+        final LinearLayout panel=new LinearLayout(this);panel.setOrientation(1);panel.setPadding(dp(26),dp(12),dp(26),dp(18));
+        TextView total=text("影片时长  "+format(duration),15);total.setTextColor(0xffb8c6d6);panel.addView(total);
+        LinearLayout fields=new LinearLayout(this);fields.setGravity(Gravity.CENTER);panel.addView(fields,new LinearLayout.LayoutParams(-1,dp(104)));
+        final Button[] cells=new Button[3];final String[] units={"时","分","秒"};
+        final Runnable update=()->{for(int i=0;i<3;i++){String number=String.format(Locale.ROOT,"%02d",selected.part(i));cells[i].setText("⌃\n"+number+" "+units[i]+"\n⌄");cells[i].setContentDescription(units[i]+" "+number+"，上下调整");}};
+        for(int i=0;i<3;i++){
+            final int index=i;Button cell=new Button(this);cells[i]=cell;cell.setId(View.generateViewId());cell.setAllCaps(false);cell.setTextColor(Color.WHITE);cell.setTextSize(21);cell.setTypeface(Typeface.MONOSPACE);cell.setGravity(Gravity.CENTER);cell.setPadding(0,0,0,0);cell.setBackground(bg(0xff303843));
+            cell.setOnFocusChangeListener((v,f)->{GradientDrawable d=bg(f?0xffe9edf3:0xff303843);cell.setTextColor(f?0xff15191f:Color.WHITE);if(f)d.setStroke(dp(2),Color.WHITE);cell.setBackground(d);});
+            LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(0,dp(90),1);cp.setMargins(dp(4),0,dp(4),0);fields.addView(cell,cp);
+            cell.setOnKeyListener((v,key,event)->{if(key!=KeyEvent.KEYCODE_DPAD_UP&&key!=KeyEvent.KEYCODE_DPAD_DOWN)return false;if(event.getAction()==KeyEvent.ACTION_DOWN){int step=index==0?1:event.getRepeatCount()>10?10:1;selected.adjust(index,key==KeyEvent.KEYCODE_DPAD_UP?step:-step);update.run();}return true;});
+        }
+        TextView hint=text("左右切换时、分、秒 · 上下调整 · OK 下一项",13);hint.setTextColor(0xffbdc7d4);hint.setGravity(Gravity.CENTER);panel.addView(hint);
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.END);panel.addView(actions,new LinearLayout.LayoutParams(-1,dp(52)));
+        Button cancel=button("取消",()->{}),go=button("跳转",()->{});cancel.setId(View.generateViewId());go.setId(View.generateViewId());
+        LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(dp(116),dp(44));ap.setMargins(dp(6),dp(5),0,0);actions.addView(cancel,ap);LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(dp(116),dp(44));gp.setMargins(dp(6),dp(5),0,0);actions.addView(go,gp);
+        final AlertDialog d=new AlertDialog.Builder(this).setTitle("跳转到时间").setView(panel).create();
+        cancel.setOnClickListener(v->d.dismiss());go.setOnClickListener(v->{
+            if(!playingScreen||player!=session||!session.isSeekable()||session.getLength()<=0){d.dismiss();return;}
+            ui.removeCallbacks(commitSeek);pendingSeek=-1;session.setTime(Math.min(selected.millis(),Math.max(0,session.getLength()-1)));d.dismiss();showControls(true);scheduleHide();
+        });
+        for(int i=0;i<3;i++){final int index=i;Button cell=cells[i];View next=i==2?go:cells[i+1];cell.setNextFocusLeftId(i==0?cell.getId():cells[i-1].getId());cell.setNextFocusRightId(next.getId());cell.setOnClickListener(v->next.requestFocus());}
+        go.setNextFocusLeftId(cancel.getId());go.setNextFocusUpId(cells[2].getId());go.setNextFocusRightId(go.getId());cancel.setNextFocusRightId(go.getId());cancel.setNextFocusLeftId(cells[2].getId());cancel.setNextFocusUpId(cells[2].getId());
+        update.run();playbackDialog(d);cells[1].requestFocus();
+    }
     private void tracks(boolean sub){if(player==null)return;MediaPlayer.TrackDescription[] tracks=sub?player.getSpuTracks():player.getAudioTracks();if(tracks==null||tracks.length==0){Toast.makeText(this,"没有可选轨道",Toast.LENGTH_SHORT).show();return;}String[] names=new String[tracks.length];int selected=-1;int current=sub?player.getSpuTrack():player.getAudioTrack();for(int i=0;i<tracks.length;i++){names[i]=tracks[i].id==-1?"关闭":tracks[i].name;if(tracks[i].id==current)selected=i;}playbackDialog(new AlertDialog.Builder(this).setTitle(sub?"字幕轨道":"音轨").setSingleChoiceItems(names,selected,(dialog,index)->{if(player!=null){if(sub)player.setSpuTrack(tracks[index].id);else player.setAudioTrack(tracks[index].id);}dialog.dismiss();}).setNegativeButton("返回",null).create());}
     private void manualSubtitle(){ArrayList<Entry> files=new ArrayList<>();for(Entry e:entries)if(!e.dir&&isSub(e.name))files.add(e);if(files.isEmpty()){Toast.makeText(this,"当前目录没有外挂字幕",Toast.LENGTH_SHORT).show();return;}String[] names=files.stream().map(e->e.name).toArray(String[]::new);int token=generation;playbackDialog(new AlertDialog.Builder(this).setTitle("选择 SMB 外挂字幕").setItems(names,(d,i)->io.execute(()->{try{File dir=new File(getCacheDir(),"subs-"+token);dir.mkdirs();File f=fetchSub(files.get(i),dir);ui.post(()->{if(player!=null&&playingScreen&&generation==token)player.addSlave(IMedia.Slave.Type.Subtitle,Uri.fromFile(f),true);});}catch(Exception e){ui.post(()->Toast.makeText(this,"字幕读取失败",Toast.LENGTH_SHORT).show());}})).setNegativeButton("返回",null).create());}
     private void releasePlayer(){ui.removeCallbacks(tick);ui.removeCallbacks(hideLater);ui.removeCallbacks(commitSeek);pendingSeek=-1;trackMenu=false;if(player!=null){long t=player.getTime();if(!ended&&t>0&&!video.isEmpty())getPreferences(0).edit().putLong("resume:"+video,t).apply();player.setEventListener(null);player.stop();player.detachViews();player.release();player=null;}if(vlc!=null){vlc.release();vlc=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
