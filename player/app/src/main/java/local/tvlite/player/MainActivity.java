@@ -45,37 +45,26 @@ public class MainActivity extends Activity {
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(16);b.setTextColor(Color.WHITE);b.setBackground(bg(0xff283548));b.setFocusable(true);b.setOnFocusChangeListener((v,f)->{v.setBackground(bg(f?0xff477ab5:0xff283548));v.animate().scaleX(f?1.035f:1f).scaleY(f?1.035f:1f).setDuration(120).start();});b.setOnClickListener(v->action.run());return b;}
     private void row(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.setMargins(0,dp(5),0,dp(5));l.addView(v,p);}
     private EditText field(LinearLayout l,String hint,String value,boolean secret){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xffa8b5c9);e.setTextSize(17);if(secret)e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);row(l,e);return e;}
+    private String serverHost="";
+    private final ArrayList<String> shareNames=new ArrayList<>();
+    private boolean sharePage=false;
     private void showConnect(){
-        playingScreen=false;generation++;
+        playingScreen=false;sharePage=false;generation++;folder="";root="";
         LinearLayout l=page("Player Lite  ·  SMB");
         android.content.SharedPreferences pref=getPreferences(0);
-        EditText host=field(l,"服务器地址（IP 或主机名）",pref.getString("host",""),false);
-        EditText share=field(l,"共享名称 / 子目录",pref.getString("share",""),false);
-        CheckBox guest=new CheckBox(this);guest.setText("访客 / 匿名访问（无需密码）");guest.setTextColor(Color.WHITE);guest.setChecked(pref.getBoolean("guest",pref.getString("user","").isEmpty()||pref.getString("user","").equalsIgnoreCase("guest")));l.addView(guest);
+        EditText host=field(l,"服务器 IP 或主机名",pref.getString("host",""),false);
+        CheckBox guest=new CheckBox(this);guest.setText("匿名访问（Guest，无需密码）");guest.setTextColor(Color.WHITE);guest.setChecked(pref.getBoolean("guest",pref.getString("user","").isEmpty()||pref.getString("user","").equalsIgnoreCase("guest")));l.addView(guest);
         EditText u=field(l,"用户名",pref.getString("user",""),false);
         EditText p=field(l,"密码（仅本次会话）",password,true);
-        u.setEnabled(!guest.isChecked());p.setEnabled(!guest.isChecked());
-        guest.setOnCheckedChangeListener((v,on)->{u.setEnabled(!on);p.setEnabled(!on);if(on){u.setText("");p.setText("");}});
-        status=text("SMB2/3 · 只读 · 无媒体库扫描",14);
-        LinearLayout tools=new LinearLayout(this); tools.setOrientation(0);
-        Button scan=button("扫描局域网 SMB",()->scanLan(host,share,u,p,guest));
+        u.setVisibility(guest.isChecked()?View.GONE:View.VISIBLE);p.setVisibility(guest.isChecked()?View.GONE:View.VISIBLE);
+        guest.setOnCheckedChangeListener((v,on)->{u.setVisibility(on?View.GONE:View.VISIBLE);p.setVisibility(on?View.GONE:View.VISIBLE);if(on){u.setText("");p.setText("");}});
+        status=text("选择服务器后自动列出共享目录",15);
+        LinearLayout tools=new LinearLayout(this);tools.setOrientation(0);
+        Button scan=button("扫描局域网",()->scanLan(host,u,p,guest));
         tools.addView(scan,new LinearLayout.LayoutParams(0,dp(48),1));
-        Button shares=button("浏览共享目录",()->listShares(host,share,u,p,guest));
-        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,dp(48),1);sp.leftMargin=dp(12);tools.addView(shares,sp);
-        row(l,tools);
-        row(l,button("连接共享",()->{
-            String h=host.getText().toString().trim(),s=share.getText().toString().trim();
-            if(!validHost(h)||s.isEmpty()){status.setText("请输入有效服务器和共享名称");return;}
-            StringBuilder path=new StringBuilder("smb://"+h+"/");
-            for(String part:s.split("/")){if(part.isEmpty()||part.equals(".")||part.equals("..")){status.setText("共享路径无效");return;}path.append(Uri.encode(part)).append('/');}
-            guestMode=guest.isChecked()||u.getText().toString().trim().isEmpty();
-            String login=guestMode?"":u.getText().toString().trim();domain="";user=guestMode?"guest":login;
-            if(login.contains("\\")){String[] split=login.split("\\\\",2);domain=split[0];user=split[1];}
-            password=guestMode?"":p.getText().toString();closeSmb();folder="";
-            pref.edit().putString("host",h).putString("share",s).putString("user",login).putBoolean("guest",guestMode).apply();
-            root=path.toString();browse(root);
-        }));
-        l.addView(status);scan.requestFocus();
+        Button connect=button("连接",()->connectServer(host,u,p,guest));
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,dp(48),1);sp.leftMargin=dp(12);tools.addView(connect,sp);
+        row(l,tools);l.addView(status);if(host.getText().length()==0)scan.requestFocus();else connect.requestFocus();
     }
     private boolean validHost(String host){return host.matches("[A-Za-z0-9.-]+")&&!host.startsWith(".")&&!host.endsWith(".");}
     private Future<?> discovery;
@@ -84,11 +73,11 @@ public class MainActivity extends Activity {
         if(discovery!=null){discovery.cancel(true);discovery=null;}
         if(discoveryDialog!=null){discoveryDialog.dismiss();discoveryDialog=null;}
     }
-    private void scanLan(EditText host,EditText share,EditText u,EditText p,CheckBox guest){
+    private void scanLan(EditText host,EditText u,EditText p,CheckBox guest){
         cancelDiscovery();
         final int token=++generation;
         AlertDialog progress=new AlertDialog.Builder(this).setTitle("扫描局域网 SMB")
-            .setMessage("正在检测本机所在 IPv4 网段的 SMB 端口（TCP 445）…")
+            .setMessage("正在寻找局域网 SMB 服务器…")
             .setNegativeButton("取消",(d,w)->{generation++;cancelDiscovery();}).create();
         progress.setOnCancelListener(d->{generation++;cancelDiscovery();});
         discoveryDialog=progress;progress.show();
@@ -98,35 +87,39 @@ public class MainActivity extends Activity {
                 ui.post(()->{
                     if(token!=generation||isFinishing()||isDestroyed())return;
                     progress.dismiss();discoveryDialog=null;discovery=null;
-                    if(found.isEmpty()){status.setText("未发现 TCP 445 开放的设备，可手动输入地址");return;}
-                    String[] labels=found.toArray(new String[0]);
-                    AlertDialog choices=new AlertDialog.Builder(this).setTitle("发现 "+found.size()+" 个可能的 SMB 服务器")
-                        .setItems(labels,(d,i)->{
+                    if(found.isEmpty()){status.setText("未发现服务器，可直接输入 IP 连接");return;}
+                    AlertDialog choices=new AlertDialog.Builder(this).setTitle("选择 SMB 服务器")
+                        .setItems(found.toArray(new String[0]),(d,i)->{
                             String ip=found.get(i);
-                            if(!ip.equals(host.getText().toString().trim())){share.setText("");u.setText("");p.setText("");guest.setChecked(true);}
-                            host.setText(ip);share.requestFocus();
-                            status.setText("已选择 "+ip+"，正在浏览共享目录");
-                            ui.post(()->listShares(host,share,u,p,guest));
-                        }).setNegativeButton("关闭",null).create();
+                            if(!ip.equals(host.getText().toString().trim())){u.setText("");p.setText("");guest.setChecked(true);}
+                            host.setText(ip);
+                            ui.post(()->connectServer(host,u,p,guest));
+                        }).setNegativeButton("返回",null).create();
                     discoveryDialog=choices;choices.show();
                 });
-            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){progress.dismiss();discoveryDialog=null;discovery=null;status.setText("扫描不可用，请确认 Wi-Fi 或有线网络已连接");}});}
+            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){progress.dismiss();discoveryDialog=null;discovery=null;status.setText("扫描不可用，请检查网络或手动输入 IP");}});}
         });
     }
-    private void listShares(EditText host,EditText share,EditText u,EditText p,CheckBox guest){
-        final boolean anonymous=guest.isChecked()||u.getText().toString().trim().isEmpty();
-        String h=host.getText().toString().trim(), login=anonymous?"":u.getText().toString().trim(), secret=anonymous?"":p.getText().toString();
-        if(!validHost(h)){status.setText("请先选择或输入服务器");return;}
-        cancelDiscovery();int token=++generation;
-        AlertDialog progress=new AlertDialog.Builder(this).setTitle("浏览共享目录").setMessage("正在读取 "+h+" 的共享列表…")
-            .setNegativeButton("取消",(d,w)->{generation++;cancelDiscovery();}).create();
-        progress.setOnCancelListener(d->{generation++;cancelDiscovery();});discoveryDialog=progress;progress.show();
+    private void connectServer(EditText host,EditText u,EditText p,CheckBox guest){
+        String h=host.getText().toString().trim(),login=u.getText().toString().trim();
+        if(!validHost(h)){status.setText("请输入有效服务器 IP");return;}
+        if(!guest.isChecked()&&login.isEmpty()){status.setText("请输入用户名，或启用匿名访问");return;}
+        closeSmb();serverHost=h;guestMode=guest.isChecked();domain="";user=guestMode?"guest":login;
+        if(!guestMode&&login.contains("\\")){String[] split=login.split("\\\\",2);domain=split[0];user=split[1];}
+        password=guestMode?"":p.getText().toString();root="";folder="";shareNames.clear();
+        getPreferences(0).edit().putString("host",h).putString("user",guestMode?"":login).putBoolean("guest",guestMode).remove("share").apply();
+        loadShares();
+    }
+    private void loadShares(){
+        cancelDiscovery();sharePage=true;playingScreen=false;folder="";root="";
+        int token=++generation;String h=serverHost;
+        LinearLayout l=page("共享目录");l.addView(text(h,16));l.addView(text("正在连接服务器…",18));
+        row(l,button("返回",()->{generation++;cancelDiscovery();closeSmb();showConnect();}));
+        final boolean anonymous=guestMode;final String dom=domain,name=user,secret=password;
         discovery=io.submit(()->{
             try{
                 Properties opts=new Properties();opts.setProperty("jcifs.smb.client.minVersion","SMB202");opts.setProperty("jcifs.smb.client.maxVersion","SMB311");opts.setProperty("jcifs.smb.client.connTimeout","5000");opts.setProperty("jcifs.smb.client.responseTimeout","8000");
-                // Guest sessions lack an IPC signing key; only relax the IPC requirement for explicitly selected guest enumeration.
                 if(anonymous)opts.setProperty("jcifs.smb.client.ipcSigningEnforced","false");
-                String dom="",name=login;if(login.contains("\\")){String[] split=login.split("\\\\",2);dom=split[0];name=split[1];}
                 CIFSContext base=new BaseContext(new PropertyConfiguration(opts));
                 CIFSContext context=anonymous?guestContext(base):base.withCredentials(new NtlmPasswordAuthenticator(dom,name,secret));
                 ArrayList<String> names=new ArrayList<>();
@@ -134,19 +127,26 @@ public class MainActivity extends Activity {
                     for(SmbFile f:server.listFiles()){try(SmbFile item=f){String n=item.getName();if(n.endsWith("/"))n=n.substring(0,n.length()-1);if(item.getType()==jcifs.SmbConstants.TYPE_SHARE&&!n.endsWith("$"))names.add(n);}}
                 }finally{context.close();}
                 Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
-                ui.post(()->{if(token!=generation||isFinishing()||isDestroyed())return;progress.dismiss();discoveryDialog=null;discovery=null;
-                    if(names.isEmpty()){status.setText("没有可列出的共享，请手动输入共享名称");return;}
-                    AlertDialog choices=new AlertDialog.Builder(this).setTitle("选择共享目录").setItems(names.toArray(new String[0]),(d,i)->{share.setText(names.get(i));status.setText("已选择共享，点击连接共享");}).setNegativeButton("取消",null).create();discoveryDialog=choices;choices.show();});
-            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){progress.dismiss();discoveryDialog=null;discovery=null;status.setText("共享枚举失败："+e.getClass().getSimpleName()+"。可手动输入共享名称。"); android.util.Log.w("PlayerLite","SMB share enumeration failed",e);}});}
+                ui.post(()->{if(token!=generation||isFinishing()||isDestroyed())return;discovery=null;shareNames.clear();shareNames.addAll(names);showShares();});
+            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){discovery=null;LinearLayout err=page("连接失败");err.addView(text("无法读取共享目录，请检查访问权限或账号密码。",18));err.addView(text(e.getClass().getSimpleName(),14));row(err,button("返回",()->{closeSmb();showConnect();}));android.util.Log.w("PlayerLite","SMB share enumeration failed",e);}});}
         });
+    }
+    private void showShares(){
+        sharePage=true;playingScreen=false;folder="";root="";
+        LinearLayout l=page("共享目录");l.addView(text(serverHost+" · "+shareNames.size()+" 个共享",16));
+        LinearLayout nav=new LinearLayout(this);nav.addView(button("返回",()->{closeSmb();showConnect();}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->loadShares()),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);
+        ListView list=new ListView(this);ArrayList<String> names=new ArrayList<>(shareNames);
+        list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names));
+        list.setOnItemClickListener((a,v,pos,id)->{sharePage=false;root="smb://"+serverHost+"/"+Uri.encode(names.get(pos))+"/";browse(root);});
+        l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!names.isEmpty())list.requestFocus();else l.addView(text("没有可访问的共享目录",18));
     }
     private boolean isVideo(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|mpg|mpeg|wmv|flv|vob)$");}
     private boolean isSub(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(srt|ass|ssa|sub|idx|vtt|sup)$");}
     private CIFSContext guestContext(CIFSContext base){return base.withCredentials(new NtlmPasswordAuthenticator("","guest","",NtlmPasswordAuthenticator.AuthenticationType.GUEST));}
     private void connectIfNeeded() throws Exception {if(smb!=null)return;Properties p=new Properties();p.setProperty("jcifs.smb.client.minVersion","SMB202");p.setProperty("jcifs.smb.client.maxVersion","SMB311");p.setProperty("jcifs.smb.client.connTimeout","8000");p.setProperty("jcifs.smb.client.responseTimeout","12000");BaseContext base=new BaseContext(new PropertyConfiguration(p));smb=guestMode?guestContext(base):base.withCredentials(new NtlmPasswordAuthenticator(domain,user,password));}
-    private void browse(String target){playingScreen=false;int token=++generation;LinearLayout l=page("共享文件");l.addView(text("正在读取…",18));io.execute(()->{try{connectIfNeeded();ArrayList<Entry> data=new ArrayList<>();try(SmbFile dir=new SmbFile(target,smb)){for(SmbFile f:dir.listFiles()){try(SmbFile item=f){String n=item.getName();boolean d=item.isDirectory();if(d||isVideo(n)||isSub(n))data.add(new Entry(n,item.getURL().toExternalForm(),d));}}}data.sort(Comparator.<Entry,Boolean>comparing(e->!e.dir).thenComparing(e->e.name,String.CASE_INSENSITIVE_ORDER));ui.post(()->{if(token!=generation)return;folder=target;entries=data;showFiles();});}catch(Exception e){ui.post(()->{if(token==generation){LinearLayout error=page("无法连接共享");error.addView(text("连接失败："+e.getClass().getSimpleName()+"。请检查共享名称和访问权限。",18));android.util.Log.w("PlayerLite","SMB browse failed",e);row(error,button("返回",()->{closeSmb();showConnect();}));}});}});}
+    private void browse(String target){playingScreen=false;int token=++generation;LinearLayout l=page("共享文件");l.addView(text("正在读取…",18));io.execute(()->{try{connectIfNeeded();ArrayList<Entry> data=new ArrayList<>();try(SmbFile dir=new SmbFile(target,smb)){for(SmbFile f:dir.listFiles()){try(SmbFile item=f){String n=item.getName();boolean d=item.isDirectory();if(d||isVideo(n)||isSub(n))data.add(new Entry(n,item.getURL().toExternalForm(),d));}}}data.sort(Comparator.<Entry,Boolean>comparing(e->!e.dir).thenComparing(e->e.name,String.CASE_INSENSITIVE_ORDER));ui.post(()->{if(token!=generation)return;folder=target;entries=data;showFiles();});}catch(Exception e){ui.post(()->{if(token==generation){LinearLayout error=page("无法连接共享");error.addView(text("连接失败："+e.getClass().getSimpleName()+"。请检查共享名称和访问权限。",18));android.util.Log.w("PlayerLite","SMB browse failed",e);row(error,button("返回",()->{closeSmb();showShares();}));}});}});}
     private void closeSmb(){CIFSContext old=smb;smb=null;if(old!=null)io.execute(()->{try{old.close();}catch(Exception ignored){}});}
-    private void showFiles(){playingScreen=false;LinearLayout l=page("共享文件");l.addView(text(Uri.decode(folder),15));LinearLayout nav=new LinearLayout(this);nav.setOrientation(0);nav.addView(button("返回上级",()->{if(folder.equals(root)){closeSmb();showConnect();}else{String s=folder.endsWith("/")?folder.substring(0,folder.length()-1):folder;String parent=s.substring(0,s.lastIndexOf('/')+1);browse(parent.startsWith(root)?parent:root);}}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->browse(folder)),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);ListView list=new ListView(this);ArrayList<Entry> visible=new ArrayList<>();ArrayList<String> names=new ArrayList<>();for(Entry e:entries)if(e.dir||isVideo(e.name)){visible.add(e);names.add((e.dir?"▸  ":"▶  ")+e.name);}list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names));list.setOnItemClickListener((a,v,pos,id)->{Entry e=visible.get(pos);if(e.dir)browse(e.url);else prepare(e);});l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!visible.isEmpty())list.requestFocus();else l.addView(text("没有视频或文件夹",16));}
+    private void showFiles(){playingScreen=false;LinearLayout l=page("共享文件");l.addView(text(Uri.decode(folder),15));LinearLayout nav=new LinearLayout(this);nav.setOrientation(0);nav.addView(button("返回上级",()->{if(folder.equals(root)){showShares();}else{String s=folder.endsWith("/")?folder.substring(0,folder.length()-1):folder;String parent=s.substring(0,s.lastIndexOf('/')+1);browse(parent.startsWith(root)?parent:root);}}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->browse(folder)),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);ListView list=new ListView(this);ArrayList<Entry> visible=new ArrayList<>();ArrayList<String> names=new ArrayList<>();for(Entry e:entries)if(e.dir||isVideo(e.name)){visible.add(e);names.add((e.dir?"▸  ":"▶  ")+e.name);}list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names));list.setOnItemClickListener((a,v,pos,id)->{Entry e=visible.get(pos);if(e.dir)browse(e.url);else prepare(e);});l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!visible.isEmpty())list.requestFocus();else l.addView(text("没有视频或文件夹",16));}
     private String stem(String n){int i=n.lastIndexOf('.');return (i>0?n.substring(0,i):n).toLowerCase(Locale.ROOT);}
     private boolean match(Entry sub,Entry movie){String a=stem(sub.name),b=stem(movie.name);return a.equals(b)||a.startsWith(b+".")||a.startsWith(b+"_");}
     private File fetchSub(Entry e,File dir) throws Exception {String safe=e.name.replaceAll("[^\\p{L}\\p{N}._ -]","_");if(safe.equals(".")||safe.equals(".."))throw new IOException();File out=new File(dir,safe);try(SmbFile remote=new SmbFile(e.url,smb);InputStream in=remote.getInputStream();OutputStream dest=new FileOutputStream(out)){byte[] b=new byte[32768];int n;long total=0;while((n=in.read(b))!=-1){total+=n;if(total>32L*1024*1024)throw new IOException("subtitle too large");dest.write(b,0,n);}}catch(Exception ex){out.delete();throw ex;}return out;}
@@ -160,7 +160,7 @@ public class MainActivity extends Activity {
     private void releasePlayer(){ui.removeCallbacks(tick);if(player!=null){long t=player.getTime();if(t>0&&!video.isEmpty())getPreferences(0).edit().putLong("resume:"+video,t).apply();player.setEventListener(null);player.stop();player.detachViews();player.release();player=null;}if(vlc!=null){vlc.release();vlc=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     private void stopAndBrowse(){playingScreen=false;generation++;releasePlayer();showFiles();}
     @Override public boolean onKeyDown(int code,KeyEvent event){if(playingScreen&&player!=null){if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){toggle();return true;}if(code==KeyEvent.KEYCODE_MEDIA_REWIND){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD){seek(10000);return true;}if(controls.getVisibility()!=View.VISIBLE){if(code==KeyEvent.KEYCODE_DPAD_CENTER){toggle();return true;}if(code==KeyEvent.KEYCODE_DPAD_LEFT){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_RIGHT){seek(10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_DPAD_UP){controls.setVisibility(View.VISIBLE);controls.findFocus();return true;}}}return super.onKeyDown(code,event);}
-    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){folder="";closeSmb();showConnect();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else super.onBackPressed();}
+    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){showShares();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else if(sharePage){generation++;cancelDiscovery();closeSmb();showConnect();}else super.onBackPressed();}
     @Override protected void onStop(){super.onStop();if(discovery!=null||discoveryDialog!=null){generation++;cancelDiscovery();}if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
     @Override protected void onDestroy(){generation++;cancelDiscovery();releasePlayer();closeSmb();io.shutdown();super.onDestroy();}
 }
