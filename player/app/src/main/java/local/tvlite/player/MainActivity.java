@@ -32,9 +32,11 @@ public class MainActivity extends Activity {
     private boolean guestMode=true;
     private ArrayList<Entry> entries=new ArrayList<>();
     private LibVLC vlc; private MediaPlayer player; private FrameLayout controls;
-    private TextView status, time; private boolean playingScreen=false; private int generation=0;
+    private TextView status, time, remaining, playbackState; private View playToggle; private Timeline timeline; private boolean playbackStarted=false,buffering=true,ended=false,trackMenu=false; private long pendingSeek=-1;  private boolean playingScreen=false; private int generation=0;
     private final Set<String> subtitlesAdded=new HashSet<>();
-    private final Runnable tick=new Runnable(){public void run(){if(player!=null&&playingScreen&&time!=null){time.setText(format(player.getTime())+" / "+format(player.getLength()));ui.postDelayed(this,1000);}}};
+    private final Runnable hideLater=()->{if(playingScreen&&player!=null&&player.isPlaying()&&!buffering&&!trackMenu&&pendingSeek<0)hideControls();};
+    private final Runnable commitSeek=()->{long target=pendingSeek;pendingSeek=-1;if(player!=null&&playingScreen&&target>=0&&player.isSeekable())player.setTime(target);refreshPlayback();scheduleHide();};
+    private final Runnable tick=new Runnable(){public void run(){if(player!=null&&playingScreen){if(controls!=null&&controls.getVisibility()==View.VISIBLE)refreshPlayback();ui.postDelayed(this,500);}}};
     private static class Entry { String name,url; boolean dir; Entry(String n,String u,boolean d){name=n;url=u;dir=d;} }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
@@ -225,16 +227,109 @@ public class MainActivity extends Activity {
     private boolean match(Entry sub,Entry movie){String a=stem(sub.name),b=stem(movie.name);return a.equals(b)||a.startsWith(b+".")||a.startsWith(b+"_");}
     private File fetchSub(Entry e,File dir) throws Exception {String safe=e.name.replaceAll("[^\\p{L}\\p{N}._ -]","_");if(safe.equals(".")||safe.equals(".."))throw new IOException();File out=new File(dir,safe);try(SmbFile remote=SmbPaths.open(e.url,smb);InputStream in=remote.getInputStream();OutputStream dest=new FileOutputStream(out)){byte[] b=new byte[32768];int n;long total=0;while((n=in.read(b))!=-1){total+=n;if(total>32L*1024*1024)throw new IOException("subtitle too large");dest.write(b,0,n);}}catch(Exception ex){out.delete();throw ex;}return out;}
     private void prepare(Entry e){int token=++generation;ArrayList<Entry> all=new ArrayList<>(entries);LinearLayout l=page("正在打开影片…");l.addView(text(e.name,20));io.execute(()->{ArrayList<File> subs=new ArrayList<>();File dir=new File(getCacheDir(),"subs-"+token);dir.mkdirs();for(Entry s:all)if(!s.dir&&isSub(s.name)&&match(s,e)){try{File f=fetchSub(s,dir);if(!s.name.toLowerCase(Locale.ROOT).endsWith(".sub")||all.stream().noneMatch(x->x.name.equalsIgnoreCase(stem(s.name)+".idx")))subs.add(f);}catch(Exception ignored){}}ui.post(()->{if(token==generation)startVideo(e,subs);});});}
-    private void startVideo(Entry e,ArrayList<File> subs){releasePlayer();video=e.url;playingScreen=true;subtitlesAdded.clear();getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);VLCVideoLayout output=new VLCVideoLayout(this);frame.addView(output,new FrameLayout.LayoutParams(-1,-1));controls=new FrameLayout(this);LinearLayout bar=new LinearLayout(this);bar.setOrientation(1);bar.setPadding(dp(26),dp(12),dp(26),dp(16));bar.setBackground(bg(0xdd182330));TextView title=text(e.name,18);bar.addView(title);time=text("正在缓冲…",15);bar.addView(time);LinearLayout actions=new LinearLayout(this);String[] labels={"播放 / 暂停","−10 秒","+10 秒","字幕","音轨","外挂字幕","返回"};Runnable[] ops={()->toggle(),()->seek(-10000),()->seek(10000),()->tracks(true),()->tracks(false),()->manualSubtitle(),()->stopAndBrowse()};for(int i=0;i<labels.length;i++){Button b=button(labels[i],ops[i]);actions.addView(b,new LinearLayout.LayoutParams(0,dp(48),1));}bar.addView(actions);controls.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));frame.addView(controls,new FrameLayout.LayoutParams(-1,-1));setContentView(frame);try{vlc=new LibVLC(this,new ArrayList<>(Arrays.asList("--network-caching=3000","--file-caching=1000","--no-video-title-show","--no-sub-autodetect-file")));player=new MediaPlayer(vlc);player.attachViews(output,null,true,false);Media m=new Media(vlc,Uri.parse(e.url));m.setHWDecoderEnabled(true,false);if(guestMode){m.addOption(":smb-user=guest");m.addOption(":smb-pwd=");}else if(!user.isEmpty()){m.addOption(":smb-user="+user);m.addOption(":smb-pwd="+password);if(!domain.isEmpty())m.addOption(":smb-domain="+domain);}player.setMedia(m);m.release();player.setEventListener(ev->{if(!playingScreen||player==null)return;if(ev.type==MediaPlayer.Event.Playing){long resume=getPreferences(0).getLong("resume:"+video,0);if(resume>0){player.setTime(resume);getPreferences(0).edit().remove("resume:"+video).apply();}for(File f:subs)if(subtitlesAdded.add(f.getAbsolutePath()))player.addSlave(IMedia.Slave.Type.Subtitle,Uri.fromFile(f),false);}else if(ev.type==MediaPlayer.Event.EncounteredError){ui.post(()->{if(playingScreen)Toast.makeText(this,"播放失败，请检查 SMB 网络或文件格式",Toast.LENGTH_LONG).show();});}});player.play();actions.getChildAt(0).requestFocus();ui.removeCallbacks(tick);ui.post(tick);}catch(Exception ex){releasePlayer();Toast.makeText(this,"播放引擎启动失败",Toast.LENGTH_LONG).show();showFiles();}}
-    private String format(long ms){long s=Math.max(0,ms/1000);return String.format(Locale.ROOT,"%02d:%02d:%02d",s/3600,(s/60)%60,s%60);}
-    private void toggle(){if(player!=null){if(player.isPlaying())player.pause();else player.play();}}
-    private void seek(long amount){if(player!=null&&player.isSeekable())player.setTime(Math.max(0,Math.min(player.getLength(),player.getTime()+amount)));}
-    private void tracks(boolean sub){if(player==null)return;MediaPlayer.TrackDescription[] tracks=sub?player.getSpuTracks():player.getAudioTracks();if(tracks==null||tracks.length==0){Toast.makeText(this,"没有可选轨道",Toast.LENGTH_SHORT).show();return;}String[] names=new String[tracks.length];int selected=-1;int current=sub?player.getSpuTrack():player.getAudioTrack();for(int i=0;i<tracks.length;i++){names[i]=tracks[i].id==-1?"关闭":tracks[i].name;if(tracks[i].id==current)selected=i;}new AlertDialog.Builder(this).setTitle(sub?"字幕轨道":"音轨").setSingleChoiceItems(names,selected,(dialog,index)->{if(player!=null){if(sub)player.setSpuTrack(tracks[index].id);else player.setAudioTrack(tracks[index].id);}dialog.dismiss();}).setNegativeButton("返回",null).show();}
-    private void manualSubtitle(){ArrayList<Entry> files=new ArrayList<>();for(Entry e:entries)if(!e.dir&&isSub(e.name))files.add(e);if(files.isEmpty()){Toast.makeText(this,"当前目录没有外挂字幕",Toast.LENGTH_SHORT).show();return;}String[] names=files.stream().map(e->e.name).toArray(String[]::new);int token=generation;new AlertDialog.Builder(this).setTitle("选择 SMB 外挂字幕").setItems(names,(d,i)->io.execute(()->{try{File dir=new File(getCacheDir(),"subs-"+token);dir.mkdirs();File f=fetchSub(files.get(i),dir);ui.post(()->{if(player!=null&&playingScreen&&generation==token)player.addSlave(IMedia.Slave.Type.Subtitle,Uri.fromFile(f),true);});}catch(Exception e){ui.post(()->Toast.makeText(this,"字幕读取失败",Toast.LENGTH_SHORT).show());}})).setNegativeButton("返回",null).show();}
-    private void releasePlayer(){ui.removeCallbacks(tick);if(player!=null){long t=player.getTime();if(t>0&&!video.isEmpty())getPreferences(0).edit().putLong("resume:"+video,t).apply();player.setEventListener(null);player.stop();player.detachViews();player.release();player=null;}if(vlc!=null){vlc.release();vlc=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
+    private void startVideo(Entry e,ArrayList<File> subs){
+        releasePlayer();video=e.url;playingScreen=true;subtitlesAdded.clear();playbackStarted=false;buffering=true;ended=false;trackMenu=false;pendingSeek=-1;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);
+        VLCVideoLayout output=new VLCVideoLayout(this);frame.addView(output,new FrameLayout.LayoutParams(-1,-1));
+        controls=new FrameLayout(this);controls.setFocusable(false);
+        LinearLayout bar=new LinearLayout(this);bar.setOrientation(1);bar.setPadding(dp(42),dp(64),dp(42),dp(26));
+        bar.setBackground(new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,new int[]{0x00000000,0xa6000000,0xeb000000}));
+        LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout info=new LinearLayout(this);info.setOrientation(1);header.addView(info,new LinearLayout.LayoutParams(0,-2,1));
+        TextView title=text(e.name.replaceFirst("(?i)\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|mpg|mpeg|wmv|flv|vob)$",""),23);
+        title.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));title.setSingleLine(true);title.setEllipsize(android.text.TextUtils.TruncateAt.END);info.addView(title);
+        playbackState=text("正在缓冲…",13);playbackState.setTextColor(0xffc4c6cc);info.addView(playbackState);
+        LinearLayout actions=new LinearLayout(this);actions.setGravity(Gravity.CENTER_VERTICAL);header.addView(actions);
+        ControlButton play=new ControlButton(0,"播放或暂停",()->toggle());playToggle=play;
+        ControlButton sub=new ControlButton(1,"字幕",()->subtitleMenu());
+        ControlButton audio=new ControlButton(2,"音轨",()->tracks(false));
+        ControlButton more=new ControlButton(3,"更多选项",()->moreMenu());
+        ControlButton[] buttons={play,sub,audio,more};
+        for(ControlButton b:buttons){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(48),dp(48));lp.leftMargin=dp(8);actions.addView(b,lp);}
+        bar.addView(header,new LinearLayout.LayoutParams(-1,-2));
+        timeline=new Timeline();timeline.setId(View.generateViewId());timeline.setFocusable(true);timeline.setContentDescription("播放进度，左右方向键快退或快进，OK 播放暂停");
+        timeline.setOnFocusChangeListener((v,f)->{timeline.invalidate();if(f)scheduleHide();});
+        timeline.setOnClickListener(v->toggle());bar.addView(timeline,new LinearLayout.LayoutParams(-1,dp(34)));
+        for(int n=0;n<buttons.length;n++){ControlButton b=buttons[n];b.setNextFocusLeftId(buttons[Math.max(0,n-1)].getId());b.setNextFocusRightId(buttons[Math.min(buttons.length-1,n+1)].getId());b.setNextFocusDownId(timeline.getId());b.setNextFocusUpId(b.getId());}
+        timeline.setNextFocusUpId(play.getId());timeline.setNextFocusDownId(timeline.getId());
+        LinearLayout times=new LinearLayout(this);times.setGravity(Gravity.CENTER_VERTICAL);
+        time=text("00:00",14);time.setTypeface(Typeface.MONOSPACE);remaining=text("−00:00",14);remaining.setTypeface(Typeface.MONOSPACE);remaining.setGravity(Gravity.END);
+        times.addView(time,new LinearLayout.LayoutParams(0,-2,1));times.addView(remaining,new LinearLayout.LayoutParams(0,-2,1));bar.addView(times);
+        controls.addView(bar,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));frame.addView(controls,new FrameLayout.LayoutParams(-1,-1));
+        setContentView(frame);timeline.requestFocus();
+        try{
+            vlc=new LibVLC(this,new ArrayList<>(Arrays.asList("--network-caching=3000","--file-caching=1000","--no-video-title-show","--no-sub-autodetect-file")));
+            player=new MediaPlayer(vlc);player.attachViews(output,null,true,false);
+            Media m=new Media(vlc,Uri.parse(e.url));m.setHWDecoderEnabled(true,false);
+            if(guestMode){m.addOption(":smb-user=guest");m.addOption(":smb-pwd=");}
+            else if(!user.isEmpty()){m.addOption(":smb-user="+user);m.addOption(":smb-pwd="+password);if(!domain.isEmpty())m.addOption(":smb-domain="+domain);}
+            player.setMedia(m);m.release();
+            final MediaPlayer session=player;final String mediaKey=video;
+            player.setEventListener(ev->{final int type=ev.type;final float pct=type==MediaPlayer.Event.Buffering?ev.getBuffering():100;ui.post(()->{
+                if(!playingScreen||player!=session)return;
+                if(type==MediaPlayer.Event.Playing){buffering=false;if(!playbackStarted){playbackStarted=true;long resume=getPreferences(0).getLong("resume:"+mediaKey,0);if(resume>0&&session.isSeekable()&&(session.getLength()<=0||resume<session.getLength()-3000))session.setTime(resume);for(File f:subs)if(subtitlesAdded.add(f.getAbsolutePath()))session.addSlave(IMedia.Slave.Type.Subtitle,Uri.fromFile(f),false);}refreshPlayback();scheduleHide();}
+                else if(type==MediaPlayer.Event.Paused){buffering=false;showControls(false);}
+                else if(type==MediaPlayer.Event.Buffering){boolean was=buffering;buffering=pct<99.9f;if(buffering){if(!was)showControls(false);ui.removeCallbacks(hideLater);}else if(was)scheduleHide();refreshPlayback();}
+                else if(type==MediaPlayer.Event.EndReached){ended=true;getPreferences(0).edit().remove("resume:"+mediaKey).apply();stopAndBrowse();}
+                else if(type==MediaPlayer.Event.EncounteredError){buffering=false;showControls(false);if(playbackState!=null)playbackState.setText("播放失败 · 请检查网络或文件格式");Toast.makeText(this,"播放失败，请检查 SMB 网络或文件格式",Toast.LENGTH_LONG).show();}
+            });});
+            player.play();ui.removeCallbacks(tick);ui.post(tick);
+        }catch(Exception ex){releasePlayer();Toast.makeText(this,"播放引擎启动失败",Toast.LENGTH_LONG).show();showFiles();}
+    }
+    private String format(long ms){long s=Math.max(0,ms/1000);return s>=3600?String.format(Locale.ROOT,"%d:%02d:%02d",s/3600,(s/60)%60,s%60):String.format(Locale.ROOT,"%02d:%02d",s/60,s%60);}
+    private void refreshPlayback(){
+        if(player==null||time==null)return;long duration=player.getLength(),position=pendingSeek>=0?pendingSeek:Math.max(0,player.getTime());
+        time.setText(format(position));remaining.setText(duration>0?"−"+format(Math.max(0,duration-position)):"--:--");
+        playbackState.setText(pendingSeek>=0?"定位至 "+format(position):buffering?"正在缓冲…":player.isPlaying()?"正在播放":"已暂停");
+        if(timeline!=null)timeline.invalidate();if(playToggle!=null)playToggle.invalidate();
+    }
+    private void showControls(boolean focusTimeline){if(controls==null)return;controls.animate().cancel();controls.setAlpha(1f);controls.setVisibility(View.VISIBLE);if(focusTimeline||controls.findFocus()==null)timeline.requestFocus();refreshPlayback();scheduleHide();}
+    private void hideControls(){if(controls==null||trackMenu)return;ui.removeCallbacks(hideLater);controls.setVisibility(View.INVISIBLE);controls.clearFocus();}
+    private void scheduleHide(){ui.removeCallbacks(hideLater);if(playingScreen&&player!=null&&player.isPlaying()&&!buffering&&!trackMenu&&pendingSeek<0)ui.postDelayed(hideLater,4500);}
+    private void toggle(){if(player==null)return;if(pendingSeek>=0){ui.removeCallbacks(commitSeek);commitSeek.run();}if(player.isPlaying())player.pause();else player.play();showControls(false);}
+    private void seek(long amount){if(player==null||!player.isSeekable()||player.getLength()<=0)return;long from=pendingSeek>=0?pendingSeek:Math.max(0,player.getTime());pendingSeek=Math.max(0,Math.min(player.getLength()-1,from+amount));showControls(true);ui.removeCallbacks(commitSeek);ui.postDelayed(commitSeek,220);}
+    private void seekTo(float fraction){if(player==null||!player.isSeekable()||player.getLength()<=0)return;pendingSeek=(long)(Math.max(0,Math.min(1,fraction))*Math.max(0,player.getLength()-1));refreshPlayback();ui.removeCallbacks(commitSeek);ui.postDelayed(commitSeek,220);}
+    private class Timeline extends View{
+        final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        Timeline(){super(MainActivity.this);setClickable(true);}
+        @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);float x=dp(7),r=getWidth()-dp(7),y=getHeight()/2f,h=dp(hasFocus()?5:3);long duration=player==null?0:player.getLength(),pos=pendingSeek>=0?pendingSeek:player==null?0:Math.max(0,player.getTime());float f=duration>0?(float)Math.max(0,Math.min(1,(double)pos/duration)):0;float cursor=x+(r-x)*f;
+            p.setColor(0x66ffffff);c.drawRoundRect(x,y-h/2,r,y+h/2,h/2,h/2,p);p.setColor(Color.WHITE);c.drawRoundRect(x,y-h/2,cursor,y+h/2,h/2,h/2,p);c.drawCircle(cursor,y,dp(hasFocus()?6:3),p);
+        }
+        @Override public boolean onTouchEvent(android.view.MotionEvent e){int action=e.getActionMasked();if(action==MotionEvent.ACTION_DOWN||action==MotionEvent.ACTION_MOVE||action==MotionEvent.ACTION_UP){requestFocus();seekTo((e.getX()-dp(7))/Math.max(1,getWidth()-dp(14)));if(action==MotionEvent.ACTION_UP){ui.removeCallbacks(commitSeek);commitSeek.run();}return true;}return super.onTouchEvent(e);}
+    }
+    private class ControlButton extends View{
+        final int kind;final android.graphics.Paint p=new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        ControlButton(int kind,String label,Runnable action){super(MainActivity.this);this.kind=kind;setId(View.generateViewId());setFocusable(true);setClickable(true);setContentDescription(label);setOnClickListener(v->{showControls(false);action.run();});setOnFocusChangeListener((v,f)->{invalidate();animate().scaleX(f?1.08f:1).scaleY(f?1.08f:1).setDuration(110).start();scheduleHide();});}
+        @Override protected void onDraw(android.graphics.Canvas c){super.onDraw(c);float cx=getWidth()/2f,cy=getHeight()/2f;float scale=dp(24)/24f;c.save();c.translate(cx,cy);c.scale(scale,scale);p.setStyle(android.graphics.Paint.Style.FILL);p.setColor(hasFocus()?0xfff5f5f7:0x533c4048);c.drawCircle(0,0,21,p);p.setColor(hasFocus()?0xff111318:Color.WHITE);p.setStrokeWidth(1.8f);p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+            if(kind==0){if(player!=null&&player.isPlaying()){c.drawRoundRect(-6,-8,-2,8,1,1,p);c.drawRoundRect(2,-8,6,8,1,1,p);}else{android.graphics.Path path=new android.graphics.Path();path.moveTo(-5,-9);path.lineTo(9,0);path.lineTo(-5,9);path.close();c.drawPath(path,p);}}
+            else if(kind==1){p.setStyle(android.graphics.Paint.Style.STROKE);c.drawRoundRect(-10,-8,10,6,3,3,p);c.drawLine(-6,6,-6,10,p);c.drawLine(-6,10,-1,6,p);c.drawLine(-5,-1,-1,-1,p);c.drawLine(2,-1,6,-1,p);p.setStyle(android.graphics.Paint.Style.FILL);}
+            else if(kind==2){android.graphics.Path path=new android.graphics.Path();path.moveTo(-10,-3);path.lineTo(-6,-3);path.lineTo(-1,-8);path.lineTo(-1,8);path.lineTo(-6,3);path.lineTo(-10,3);path.close();c.drawPath(path,p);p.setStyle(android.graphics.Paint.Style.STROKE);c.drawArc(-5,-6,7,6,-65,130,false,p);c.drawArc(-8,-10,13,10,-60,120,false,p);p.setStyle(android.graphics.Paint.Style.FILL);}
+            else for(int k=-1;k<=1;k++)c.drawCircle(k*6,0,1.7f,p);c.restore();}
+    }
+    private void playbackDialog(AlertDialog d){trackMenu=true;ui.removeCallbacks(hideLater);d.setOnDismissListener(v->{trackMenu=false;immersive();showControls(false);});d.show();if(d.getWindow()!=null)d.getWindow().setBackgroundDrawable(bg(0xff20242b));}
+    private void subtitleMenu(){playbackDialog(new AlertDialog.Builder(this).setTitle("字幕").setItems(new String[]{"字幕轨道","选择外挂字幕"},(d,i)->ui.post(()->{if(i==0)tracks(true);else manualSubtitle();})).setNegativeButton("返回",null).create());}
+    private void moreMenu(){playbackDialog(new AlertDialog.Builder(this).setTitle("播放选项").setItems(new String[]{"字幕","音轨","退出播放"},(d,i)->ui.post(()->{if(i==0)subtitleMenu();else if(i==1)tracks(false);else stopAndBrowse();})).setNegativeButton("返回",null).create());}
+    private void tracks(boolean sub){if(player==null)return;MediaPlayer.TrackDescription[] tracks=sub?player.getSpuTracks():player.getAudioTracks();if(tracks==null||tracks.length==0){Toast.makeText(this,"没有可选轨道",Toast.LENGTH_SHORT).show();return;}String[] names=new String[tracks.length];int selected=-1;int current=sub?player.getSpuTrack():player.getAudioTrack();for(int i=0;i<tracks.length;i++){names[i]=tracks[i].id==-1?"关闭":tracks[i].name;if(tracks[i].id==current)selected=i;}playbackDialog(new AlertDialog.Builder(this).setTitle(sub?"字幕轨道":"音轨").setSingleChoiceItems(names,selected,(dialog,index)->{if(player!=null){if(sub)player.setSpuTrack(tracks[index].id);else player.setAudioTrack(tracks[index].id);}dialog.dismiss();}).setNegativeButton("返回",null).create());}
+    private void manualSubtitle(){ArrayList<Entry> files=new ArrayList<>();for(Entry e:entries)if(!e.dir&&isSub(e.name))files.add(e);if(files.isEmpty()){Toast.makeText(this,"当前目录没有外挂字幕",Toast.LENGTH_SHORT).show();return;}String[] names=files.stream().map(e->e.name).toArray(String[]::new);int token=generation;playbackDialog(new AlertDialog.Builder(this).setTitle("选择 SMB 外挂字幕").setItems(names,(d,i)->io.execute(()->{try{File dir=new File(getCacheDir(),"subs-"+token);dir.mkdirs();File f=fetchSub(files.get(i),dir);ui.post(()->{if(player!=null&&playingScreen&&generation==token)player.addSlave(IMedia.Slave.Type.Subtitle,Uri.fromFile(f),true);});}catch(Exception e){ui.post(()->Toast.makeText(this,"字幕读取失败",Toast.LENGTH_SHORT).show());}})).setNegativeButton("返回",null).create());}
+    private void releasePlayer(){ui.removeCallbacks(tick);ui.removeCallbacks(hideLater);ui.removeCallbacks(commitSeek);pendingSeek=-1;trackMenu=false;if(player!=null){long t=player.getTime();if(!ended&&t>0&&!video.isEmpty())getPreferences(0).edit().putLong("resume:"+video,t).apply();player.setEventListener(null);player.stop();player.detachViews();player.release();player=null;}if(vlc!=null){vlc.release();vlc=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     private void stopAndBrowse(){playingScreen=false;generation++;releasePlayer();showFiles();}
-    @Override public boolean onKeyDown(int code,KeyEvent event){if(playingScreen&&player!=null){if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){toggle();return true;}if(code==KeyEvent.KEYCODE_MEDIA_REWIND){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD){seek(10000);return true;}if(controls.getVisibility()!=View.VISIBLE){if(code==KeyEvent.KEYCODE_DPAD_CENTER){toggle();return true;}if(code==KeyEvent.KEYCODE_DPAD_LEFT){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_RIGHT){seek(10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_DPAD_UP){controls.setVisibility(View.VISIBLE);controls.findFocus();return true;}}}return super.onKeyDown(code,event);}
-    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){showShares();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else if(!homePage){showHome(false);}else super.onBackPressed();}
+    @Override public boolean dispatchKeyEvent(KeyEvent e){
+        if(!playingScreen||player==null||trackMenu)return super.dispatchKeyEvent(e);
+        int code=e.getKeyCode();boolean down=e.getAction()==KeyEvent.ACTION_DOWN;
+        boolean ok=code==KeyEvent.KEYCODE_DPAD_CENTER||code==KeyEvent.KEYCODE_ENTER||code==KeyEvent.KEYCODE_NUMPAD_ENTER;
+        boolean left=code==KeyEvent.KEYCODE_DPAD_LEFT,right=code==KeyEvent.KEYCODE_DPAD_RIGHT;
+        if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE||code==KeyEvent.KEYCODE_MEDIA_PLAY||code==KeyEvent.KEYCODE_MEDIA_PAUSE){if(down&&e.getRepeatCount()==0){if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)toggle();else if(code==KeyEvent.KEYCODE_MEDIA_PLAY){player.play();showControls(false);}else{player.pause();showControls(false);}}return true;}
+        if(code==KeyEvent.KEYCODE_MEDIA_REWIND||code==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD){if(down)seek(code==KeyEvent.KEYCODE_MEDIA_REWIND?-10000:10000);return true;}
+        if(controls.getVisibility()!=View.VISIBLE){
+            if(ok||left||right||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN){if(down){if(ok){if(e.getRepeatCount()==0)toggle();}else if(left||right)seek(left?-10000:10000);else showControls(true);}return true;}
+        }
+        if((left||right)&&(getCurrentFocus()==timeline||pendingSeek>=0)){if(down){long step=e.getRepeatCount()>12?60000:e.getRepeatCount()>4?30000:10000;seek(left?-step:step);}return true;}
+        if(ok&&getCurrentFocus()==timeline){if(down&&e.getRepeatCount()==0)toggle();return true;}
+        if(down&&(left||right||ok||code==KeyEvent.KEYCODE_DPAD_UP||code==KeyEvent.KEYCODE_DPAD_DOWN))scheduleHide();
+        return super.dispatchKeyEvent(e);
+    }
+    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){hideControls();return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){showShares();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else if(!homePage){showHome(false);}else super.onBackPressed();}
     @Override protected void onStop(){super.onStop();if(discovery!=null||discoveryDialog!=null){generation++;cancelDiscovery();if(homePage&&connectionLabel!=null){connectionState="待连接";connectionLabel.setText(serverHost+" · "+connectionState);}}if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
     @Override protected void onResume(){super.onResume();if(homePage&&!serverHost.isEmpty()&&connectionState.equals("待连接"))refreshHome();}
     @Override protected void onDestroy(){generation++;cancelDiscovery();releasePlayer();closeSmb();io.shutdown();super.onDestroy();}
