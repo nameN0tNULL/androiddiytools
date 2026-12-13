@@ -38,7 +38,7 @@ final class LanScanner {
         long own=ipv4((Inet4Address)link.getAddress());
         long mask=(0xffffffffL<<(32-prefix))&0xffffffffL;
         long start=own&mask,end=start|(~mask&0xffffffffL);
-        ExecutorService pool=Executors.newFixedThreadPool(24);
+        ExecutorService pool=Executors.newFixedThreadPool(12);
         ArrayList<Future<Long>> tasks=new ArrayList<>();
         try{
             for(long i=start+1;i<end;i++){
@@ -46,7 +46,7 @@ final class LanScanner {
                 final long candidate=i;
                 tasks.add(pool.submit(()->{
                     try(Socket socket=network.getSocketFactory().createSocket()){
-                        socket.connect(new InetSocketAddress(address(candidate),445),450);
+                        socket.connect(new InetSocketAddress(address(candidate),445),1500);
                         return candidate;
                     }catch(Exception ignored){return -1L;}
                 }));
