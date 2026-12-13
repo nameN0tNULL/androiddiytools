@@ -99,6 +99,252 @@ jobs:
               ET.parse(p)
           print("Chromecast patch applied: ARMv7, reduced preload/cache, Cinema TV palette.")
           PY
+      - name: Apply Cinema VOD control and exact time jump
+        working-directory: upstream
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+          
+          r = Path("app/src/leanback/res")
+          a = Path("app/src/leanback/java/com/fongmi/android/tv/ui/activity/VideoActivity.java")
+          seek = Path("app/src/main/java/com/fongmi/android/tv/ui/custom/CustomSeekView.java")
+          def change(p, old, new, count=1):
+              p = Path(p)
+              s = p.read_text(encoding="utf-8")
+              if s.count(old) != count:
+                  raise SystemExit(f"OSD patch mismatch: {p}: {old[:120]!r} expected {count}, found {s.count(old)}")
+              p.write_text(s.replace(old, new), encoding="utf-8")
+          def xml(p, s):
+              p = Path(p)
+              ET.fromstring(s)
+              p.write_text(s, encoding="utf-8")
+          ns = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+          # Separate VOD overlay skin: do not alter live-TV functionality or bindings.
+          xml(r/"drawable/cinema_vod_panel.xml", f'<shape {ns}><solid android:color="#EB101720"/><corners android:radius="20dp"/><stroke android:width="1dp" android:color="#334B6075"/></shape>')
+          xml(r/"drawable/cinema_vod_chip.xml", f'''<selector {ns}>
+              <item android:state_focused="true"><shape><corners android:radius="18dp"/><solid android:color="#405A74"/><stroke android:width="2dp" android:color="#C9E3FF"/><padding android:left="14dp" android:right="14dp" android:top="9dp" android:bottom="9dp"/></shape></item>
+              <item android:state_selected="true"><shape><corners android:radius="18dp"/><solid android:color="#36516C"/><padding android:left="14dp" android:right="14dp" android:top="9dp" android:bottom="9dp"/></shape></item>
+              <item><shape><corners android:radius="18dp"/><solid android:color="#1AFFFFFF"/><padding android:left="14dp" android:right="14dp" android:top="9dp" android:bottom="9dp"/></shape></item>
+          </selector>''')
+          for folder, strings in {
+              "values": ["Play", "Pause", "Go to time", "Set hours, minutes and seconds. Up/down changes value; left/right moves between fields. Press OK to confirm.", "Hours", "Minutes", "Seconds", "Jump", "Cancel", "This stream does not support seeking."],
+              "values-zh-rCN": ["播放", "暂停", "时间跳转", "上下调整数字，左右切换时、分、秒，按确认键选择跳转。", "时", "分", "秒", "跳转", "取消", "当前播放源不支持时间跳转。"],
+              "values-zh-rTW": ["播放", "暫停", "時間跳轉", "上下調整數字，左右切換時、分、秒，按確認鍵選擇跳轉。", "時", "分", "秒", "跳轉", "取消", "目前播放來源不支援時間跳轉。"],
+          }.items():
+              keys = ["play", "pause", "jump", "hint", "hour", "minute", "second", "confirm", "cancel", "unseekable"]
+              xml(r/folder/"cinema_osd.xml", "<resources>" + "".join(f'<string name="cinema_{k}">{v}</string>' for k,v in zip(keys,strings)) + "</resources>")
+          p = r/"layout/view_control_vod.xml"
+          change(p, 'android:background="@drawable/shape_controller"', 'android:background="@drawable/cinema_vod_panel" android:layout_marginStart="20dp" android:layout_marginEnd="20dp" android:layout_marginBottom="16dp"')
+          change(p, 'android:paddingTop="24dp"', 'android:paddingTop="14dp"')
+          change(p, 'android:layout_marginBottom="16dp"\n        android:clipChildren', 'android:layout_marginBottom="8dp"\n        android:clipChildren')
+          # Keep the include binding and all existing buttons; primary controls appear first.
+          p = r/"layout/view_control_vod_action.xml"
+          anchor = '        <com.google.android.material.textview.MaterialTextView\n            android:id="@+id/next"'
+          new = '''        <com.google.android.material.textview.MaterialTextView
+                      android:id="@+id/cinemaPlay"
+                      style="@style/Control"
+                      android:layout_marginEnd="8dp"
+                      android:background="@drawable/cinema_vod_chip"
+                      android:text="@string/cinema_play" />
+          
+                  <com.google.android.material.textview.MaterialTextView
+                      android:id="@+id/cinemaJump"
+                      style="@style/Control"
+                      android:layout_marginEnd="8dp"
+                      android:background="@drawable/cinema_vod_chip"
+                      android:text="@string/cinema_jump" />
+          
+          '''
+          change(p, anchor, new+anchor)
+          s = p.read_text(encoding="utf-8")
+          # Change visual style, not visibility/feature availability; leave advanced controls scrollable.
+          s = re.sub(r'(style="@style/Control")(?![\s\S]{0,120}android:background="@drawable/cinema_vod_chip")', r'\1\n            android:background="@drawable/cinema_vod_chip"', s)
+          # Remove the old wraparound focus links, which bypassed the new primary controls.
+          s = s.replace('            android:nextFocusLeft="@id/repeat"\n','').replace('            android:nextFocusRight="@id/next"\n','')
+          xml(p,s)
+          # Keep seek bar below action row, with clear progress and 10-second remote scrubbing.
+          p = r/"layout/view_control_seek.xml"
+          change(p, 'xmlns:tools="http://schemas.android.com/tools"', 'xmlns:tools="http://schemas.android.com/tools" xmlns:app="http://schemas.android.com/apk/res-auto"')
+          change(p, 'android:nextFocusUp="@id/next"', 'android:nextFocusUp="@id/cinemaJump"\n        app:bar_height="5dp"\n        app:scrubber_enabled_size="10dp"\n        app:scrubber_dragged_size="14dp"\n        app:played_color="#F5F7FA"\n        app:buffered_color="#8B9BAE"\n        app:unplayed_color="#506070"\n        app:scrubber_color="#C9E3FF"')
+          s = seek.read_text(encoding="utf-8")
+          s,n = re.subn(r'    private void setKeyTimeIncrement\(long duration\) \{[\s\S]*?\n    \}\n', '    private void setKeyTimeIncrement(long duration) {\n        timeBar.setKeyTimeIncrement(TimeUnit.SECONDS.toMillis(10));\n    }\n',s,count=1)
+          assert n == 1
+          # Preserve paused state when seeking rather than always starting playback.
+          assert s.count('        player.play();') == 1
+          s = s.replace('        player.play();','')
+          seek.write_text(s, encoding="utf-8")
+          
+          change(a, '        mBinding.control.action.text.setOnClickListener(this::onTrack);', '''        mBinding.control.action.cinemaPlay.setOnClickListener(view -> cinemaTogglePlayback());
+                  mBinding.control.action.cinemaJump.setOnClickListener(view -> cinemaJumpDialog());
+                  mBinding.control.action.text.setOnClickListener(this::onTrack);''')
+          change(a, '        showTopInfo();\n        mBinding.control.getRoot().setVisibility(View.VISIBLE);\n        view.requestFocus();', '''        showTopInfo();
+                  mBinding.widget.center.setVisibility(View.GONE);
+                  mBinding.control.getRoot().setVisibility(View.VISIBLE);
+                  cinemaUpdatePlayButton();
+                  if (view == null || !view.requestFocus()) mBinding.control.seek.findViewById(R.id.timeBar).requestFocus();''')
+          change(a, '''        mBinding.control.getRoot().setVisibility(View.GONE);
+                  if (player().isPlaying()) mBinding.widget.top.setVisibility(View.GONE);
+                  App.removeCallbacks(mR1);''', '''        boolean wasVisible = isVisible(mBinding.control.getRoot());
+                  mBinding.control.getRoot().setVisibility(View.GONE);
+                  mBinding.widget.top.setVisibility(View.GONE);
+                  if (wasVisible) {
+                      mBinding.widget.center.setVisibility(View.GONE);
+                      if (isFullscreen()) mBinding.video.requestFocus();
+                  }
+                  App.removeCallbacks(mR1);''')
+          change(a, '        App.post(mR1, Constant.INTERVAL_HIDE);', '        App.post(mR1, 4000L);')
+          change(a, '''        return mFocus2 == null || mFocus2.getVisibility() != View.VISIBLE || mFocus2 == mBinding.control.action.opening || mFocus2 == mBinding.control.action.ending ? mBinding.control.action.next : mFocus2;''', '''        return mFocus2 == null || mFocus2.getVisibility() != View.VISIBLE || mFocus2 == mBinding.control.action.opening || mFocus2 == mBinding.control.action.ending ? mBinding.control.seek.findViewById(R.id.timeBar) : mFocus2;''')
+          change(a, '''    public void onKeyCenter() {
+                  if (player().isPlaying()) onPaused();
+                  else if (player().isEmpty()) onRefresh();
+                  else onPlay();
+                  hideControl();
+              }''', '''    public void onKeyCenter() {
+                  if (service() != null && controller() != null) showControl(mBinding.control.seek.findViewById(R.id.timeBar));
+              }
+          
+              private void cinemaUpdatePlayButton() {
+                  if (service() != null) mBinding.control.action.cinemaPlay.setText(player().isPlaying() ? R.string.cinema_pause : R.string.cinema_play);
+              }
+          
+              private void cinemaTogglePlayback() {
+                  if (service() == null || controller() == null) return;
+                  if (player().isPlaying()) onPaused();
+                  else if (player().isEmpty()) onRefresh();
+                  else onPlay();
+                  cinemaUpdatePlayButton();
+                  setR1Callback();
+              }
+          
+              private void cinemaJumpDialog() {
+                  final var media = controller();
+                  if (service() == null || media == null || !media.isCurrentMediaItemSeekable() || media.getDuration() <= 0) {
+                      Notify.show(R.string.cinema_unseekable);
+                      return;
+                  }
+                  long duration = media.getDuration();
+                  long seconds = Math.max(0L, Math.min(duration, media.getCurrentPosition())) / 1000L;
+                  android.widget.LinearLayout column = new android.widget.LinearLayout(this);
+                  column.setOrientation(android.widget.LinearLayout.VERTICAL);
+                  int pad = ResUtil.dp2px(24);
+                  column.setPadding(pad, ResUtil.dp2px(8), pad, ResUtil.dp2px(8));
+                  TextView hint = new TextView(this);
+                  hint.setText(R.string.cinema_hint);
+                  hint.setTextSize(15);
+                  column.addView(hint);
+                  android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+                  row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+                  column.addView(row);
+                  int[] labels = {R.string.cinema_hour, R.string.cinema_minute, R.string.cinema_second};
+                  int[] maximum = {(int) Math.min(999L, duration / 3600000L), 59, 59};
+                  int[] initial = {(int) Math.min(999L, seconds / 3600L), (int) ((seconds / 60L) % 60L), (int) (seconds % 60L)};
+                  android.widget.NumberPicker[] fields = new android.widget.NumberPicker[3];
+                  for (int i = 0; i < fields.length; i++) {
+                      android.widget.LinearLayout cell = new android.widget.LinearLayout(this);
+                      cell.setOrientation(android.widget.LinearLayout.VERTICAL);
+                      cell.setGravity(android.view.Gravity.CENTER);
+                      row.addView(cell, new android.widget.LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+                      TextView label = new TextView(this);
+                      label.setText(labels[i]);
+                      label.setTextSize(15);
+                      cell.addView(label);
+                      android.widget.NumberPicker field = new android.widget.NumberPicker(this);
+                      field.setId(View.generateViewId());
+                      field.setMinValue(0);
+                      field.setMaxValue(maximum[i]);
+                      field.setValue(initial[i]);
+                      field.setFormatter(value -> String.format(java.util.Locale.ROOT, "%02d", value));
+                      field.setWrapSelectorWheel(false);
+                      field.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+                      field.setFocusable(true);
+                      field.setContentDescription(getString(labels[i]));
+                      cell.addView(field, new android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+                      fields[i] = field;
+                  }
+                  final var item = media.getCurrentMediaItem();
+                  hideControl();
+                  androidx.appcompat.app.AlertDialog dialog = new com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+                          .setTitle(R.string.cinema_jump)
+                          .setView(column)
+                          .setNegativeButton(R.string.cinema_cancel, null)
+                          .setPositiveButton(R.string.cinema_confirm, (d, which) -> {
+                              if (service() == null || controller() != media || !media.isCurrentMediaItemSeekable() || !Objects.equals(item, media.getCurrentMediaItem())) return;
+                              long end = media.getDuration();
+                              if (end <= 0L) return;
+                              long requested = (fields[0].getValue() * 3600L + fields[1].getValue() * 60L + fields[2].getValue()) * 1000L;
+                              media.seekTo(Math.min(requested, Math.max(0L, end - 1L)));
+                          }).create();
+                  dialog.setOnDismissListener(d -> {
+                      if (!isFinishing() && !isDestroyed() && isFullscreen() && service() != null) showControl(mBinding.control.seek.findViewById(R.id.timeBar));
+                  });
+                  dialog.show();
+                  View confirm = dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+                  View cancel = dialog.getButton(android.content.DialogInterface.BUTTON_NEGATIVE);
+                  for (int i = 0; i < fields.length; i++) {
+                      final int index = i;
+                      final var field = fields[i];
+                      field.setOnKeyListener((v, key, event) -> {
+                          if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
+                              if (event.getAction() == KeyEvent.ACTION_DOWN) field.setValue(Math.max(0, Math.min(maximum[index], field.getValue() + (key == KeyEvent.KEYCODE_DPAD_UP ? 1 : -1))));
+                              return true;
+                          }
+                          if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                              if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                                  int next = index + (key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                                  if (next < 0) cancel.requestFocus();
+                                  else if (next >= fields.length) confirm.requestFocus();
+                                  else fields[next].requestFocus();
+                              }
+                              return true;
+                          }
+                          if (key == KeyEvent.KEYCODE_DPAD_CENTER || key == KeyEvent.KEYCODE_ENTER) {
+                              if (event.getAction() == KeyEvent.ACTION_UP) confirm.requestFocus();
+                              return true;
+                          }
+                          return false;
+                      });
+                  }
+                  confirm.setNextFocusUpId(fields[2].getId());
+                  cancel.setNextFocusUpId(fields[0].getId());
+                  fields[1].requestFocus();
+              }''')
+          change(a, '''    public void onDoubleTap() {
+                  if (isFullscreen()) onKeyCenter();
+              }''','''    public void onDoubleTap() {
+                  if (isFullscreen()) cinemaTogglePlayback();
+              }''')
+          change(a, '        PlaybackEventCollector.get().onIsPlayingChanged(player(), isPlaying);', '        PlaybackEventCollector.get().onIsPlayingChanged(player(), isPlaying);\n        cinemaUpdatePlayButton();')
+          change(a, '            if (isFullscreen()) showInfo();\n            else hideInfo();', '            if (isFullscreen() && isGone(mBinding.control.getRoot())) showInfo();\n            else if (!isFullscreen()) hideInfo();')
+          # Only alter existing action order for fresh installations: keep all advanced items available.
+          p = Path("app/src/main/java/com/fongmi/android/tv/setting/PlayerButtonSetting.java")
+          s = p.read_text(encoding="utf-8")
+          start = s.index("    private static final List<Item> DEFAULT = List.of(")
+          end = s.index(");",start)
+          block = s[start:end]
+          items = re.findall(r'new Item\((\w+), (R\.string\.\w+)\)', block)
+          priority = ["CHANGE","NEXT","PREV","TEXT","AUDIO","SPEED","VIDEO","PLAYER"]
+          by_key = dict(items)
+          ordered = [(k,by_key[k]) for k in priority] + [(k,v) for k,v in items if k not in priority]
+          assert len(ordered) == len(items) == 21
+          s = s[:start] + "    private static final List<Item> DEFAULT = List.of(\n" + ",\n".join(f"            new Item({k}, {v})" for k,v in ordered) + s[end:]
+          p.write_text(s, encoding="utf-8")
+          # Reorder matching XML children on fresh installation (upstream skips reorder without saved preference).
+          p = r/"layout/view_control_vod_action.xml"
+          s = p.read_text(encoding="utf-8")
+          pattern = r'        <(?:com\.google\.android\.material\.textview\.MaterialTextView|com\.fongmi\.android\.tv\.ui\.custom\.CustomUpDownView)\n[\s\S]*? />'
+          matches = list(re.finditer(pattern, s))
+          by_id = {re.search(r'android:id="@\+id/(\w+)"', m.group()).group(1):m.group() for m in matches}
+          assert len(by_id) == len(matches)
+          primary = ["cinemaPlay","cinemaJump","change2","next","prev","text","audio","speed","video","panel","player"]
+          ordered_ids = primary + [k for k in by_id if k not in primary]
+          s = s[:matches[0].start()] + "\n\n".join(by_id[k] for k in ordered_ids) + s[matches[-1].end():]
+          xml(p,s)
+          for p in [r/"layout/view_control_vod.xml", r/"layout/view_control_seek.xml", r/"layout/view_control_vod_action.xml"]:
+              ET.parse(p)
+          print("Cinema OSD: 4s timeout, native D-pad scrub, HH:MM:SS jump, minimal VOD panel.")
+          PY
       - name: Compile Android TV APK
         working-directory: upstream
         run: |
@@ -110,7 +356,7 @@ jobs:
           mkdir -p dist
           mapfile -t apks < <(find upstream/app/build/outputs/apk -type f -name '*.apk')
           test "${#apks[@]}" -eq 1
-          apk="dist/WebTV-Cinema-5.17.13-Chromecast4K-Android14-${EDITION}-armeabi-v7a.apk"
+          apk="dist/WebTV-Cinema-5.17.13-OSD2-Chromecast4K-Android14-${EDITION}-armeabi-v7a.apk"
           cp "${apks[0]}" "$apk"
           python - "$apk" <<'PY'
           import sys, zipfile
@@ -123,14 +369,14 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/aapt" dump badging "$apk" > dist/APK-INFO.txt
           grep -q "package: name='com.webtv.cinema.chromecast.$EDITION'" dist/APK-INFO.txt
           grep -q "leanback-launchable-activity" dist/APK-INFO.txt
-          git -C upstream add -N app/src/leanback/res/drawable/cinema_cast_background.xml app/src/leanback/res/drawable/cinema_cast_panel.xml
+          git -C upstream add -N 'app/src/leanback/res/drawable/cinema_*.xml' 'app/src/leanback/res/values*/cinema_osd.xml'
           git -C upstream diff --binary > dist/chromecast-source.patch
           cp upstream/LICENSE.md dist/LICENSE.md
           printf 'https://github.com/motao123/webtv/tree/%s\n' "$UPSTREAM_SHA" > dist/UPSTREAM.txt
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: WebTV-Cinema-Chromecast4K-${{ matrix.edition }}-armv7
+          name: WebTV-Cinema-OSD2-Chromecast4K-${{ matrix.edition }}-armv7
           path: dist/
           if-no-files-found: error
           retention-days: 30
