@@ -3,7 +3,9 @@ on:
   workflow_dispatch:
   push:
     branches: [tv-lite-ci]
-    paths: ['launcher/**', '.github/workflows/build-launcher.yml']
+    paths:
+      - 'launcher/**'
+      - '.github/workflows/build-launcher.yml'
 permissions:
   contents: read
 jobs:
@@ -28,6 +30,13 @@ jobs:
         env:
           ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
         run: |
+          mkdir -p launcher/native/lib/armeabi-v7a
+          curl -fsSL --retry 2 https://github.com/heiher/hev-socks5-tunnel/releases/download/2.21.0/hev-socks5-tunnel.aar -o /tmp/hev.aar
+          echo '1bbdf035cf1185bcff63a3c8396b4949cff8cf385023d3f4d16dff786902ad34  /tmp/hev.aar' | sha256sum -c
+          unzip -p /tmp/hev.aar jni/armeabi-v7a/libhev-socks5-tunnel.so > launcher/native/lib/armeabi-v7a/libhev-socks5-tunnel.so
+          test -s launcher/native/lib/armeabi-v7a/libhev-socks5-tunnel.so
+          mkdir -p launcher/native/assets
+          curl -fsSL https://raw.githubusercontent.com/heiher/hev-socks5-tunnel/2.21.0/LICENSE -o launcher/native/assets/hev-LICENSE.txt
           bash launcher/build.sh
           cd launcher/build
           sha256sum tv-lite-home.apk > SHA256SUMS.txt
