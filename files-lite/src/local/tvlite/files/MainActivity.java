@@ -55,7 +55,7 @@ public final class MainActivity extends Activity {
     private String child(String parent,String name,boolean r,boolean dir){if(name.isEmpty()||name.equals(".")||name.equals("..")||name.contains("/")||name.contains("\\"))throw new IllegalArgumentException("文件名无效");return r?SmbPaths.child(parent,name,dir):new File(parent,name).getPath();}
     private void show(){
         LinearLayout l=page("文件管理");
-        LinearLayout nav=new LinearLayout(this);String[] names={"本机","SMB","返回上级","刷新","新建目录","粘贴"};Runnable[] actions={()->{remote=false;show();},()->{remote=true;if(remotePath.isEmpty())connect();else show();},()->up(),()->show(),()->newFolder(),()->paste()};
+        LinearLayout nav=new LinearLayout(this);String[] names={"本机","SMB","返回上级","刷新","新建目录","粘贴","安装权限"};Runnable[] actions={()->{remote=false;show();},()->{remote=true;if(remotePath.isEmpty())connect();else show();},()->up(),()->show(),()->newFolder(),()->paste(),()->unknownSources()};
         for(int i=0;i<names.length;i++){LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,dp(46),1);lp.setMargins(dp(3),0,dp(3),0);nav.addView(button(names[i],actions[i]),lp);}l.addView(nav);
         TextView path=text(remote?(remotePath.isEmpty()?"网络共享":Uri.decode(remotePath)):localPath,15);l.addView(path);
         status=text(clipboard==null?"长按 OK 管理文件":"待"+(cut?"移动":"复制")+"："+clipboard.name,14);l.addView(status);
@@ -71,7 +71,43 @@ public final class MainActivity extends Activity {
         row(l,button("连接",()->{String address=h.getText().toString().trim();if(!address.matches("[A-Za-z0-9][A-Za-z0-9.-]*")||address.endsWith(".")){status.setText("请输入有效 IP 或主机名");return;}if(!g.isChecked()&&u.getText().toString().trim().isEmpty()){status.setText("请输入用户名");return;}clipboard=null;host=address;guest=g.isChecked();user=guest?"":u.getText().toString();pass=guest?"":pw.getText().toString();getPreferences(0).edit().putString("host",host).putBoolean("guest",guest).putString("user",user).apply();remote=true;shares=true;remotePath="smb://"+host+"/";show();}));row(l,button("返回",()->{remote=false;show();}));}
     private EditText field(LinearLayout l,String hint,String value,boolean secret){EditText e=new EditText(this);e.setHint(hint);e.setSingleLine(true);if(secret)e.setInputType(129);e.setText(value);row(l,e);return e;}
     private void up(){if(remote){String base="smb://"+host+"/";if(remotePath.equals(base)||remotePath.isEmpty()){remote=false;show();return;}String s=remotePath.substring(0,remotePath.length()-(remotePath.endsWith("/")?1:0));remotePath=s.substring(0,s.lastIndexOf('/')+1);shares=remotePath.equals(base);}else{if(localPath.equals(localRoot)){finish();return;}localPath=new File(localPath).getParent();}show();}
-    private void actions(Node n){if(n.share)return;String[] options=n.dir?(n.remote?new String[]{"重命名"}:new String[]{"重命名","删除空目录"}):new String[]{"复制","移动","重命名","删除"};new AlertDialog.Builder(this).setTitle(n.name).setItems(options,(d,i)->{String op=options[i];if(op.equals("复制")||op.equals("移动")){clipboard=n;cut=op.equals("移动");status.setText("请选择目标目录，再按粘贴");}else if(op.equals("重命名"))askName("重命名",n.name,name->rename(n,name));else confirm("删除 "+n.name+"？","只删除所选文件或空目录，不可撤销。",()->run(()->{delete(n);return true;},v->show()));}).setNegativeButton("返回",null).show();}
+    private void actions(Node n){if(n.share)return;String[] options=n.dir?(n.remote?new String[]{"重命名"}:new String[]{"重命名","删除空目录"}):(isApk(n)?new String[]{"安装 APK","复制","移动","重命名","删除"}:new String[]{"复制","移动","重命名","删除"});new AlertDialog.Builder(this).setTitle(n.name).setItems(options,(d,i)->{String op=options[i];if(op.equals("安装 APK")){installApk(n);return;}if(op.equals("复制")||op.equals("移动")){clipboard=n;cut=op.equals("移动");status.setText("请选择目标目录，再按粘贴");}else if(op.equals("重命名"))askName("重命名",n.name,name->rename(n,name));else confirm("删除 "+n.name+"？","只删除所选文件或空目录，不可撤销。",()->run(()->{delete(n);return true;},v->show()));}).setNegativeButton("返回",null).show();}
+    private boolean isApk(Node n){return !n.dir&&n.name.toLowerCase(Locale.ROOT).endsWith(".apk");}
+    private void unknownSources(){
+        boolean allowed=getPackageManager().canRequestPackageInstalls();
+        new AlertDialog.Builder(this).setTitle("安装未知应用").setMessage(allowed?"Files Lite 已获准请求安装 APK。每次安装仍需在 Android 系统界面确认。":"如需安装本机或 SMB 中的 APK，请在系统设置中允许 Files Lite 安装未知应用。仅授权此文件管理器，不影响其他应用。")
+          .setPositiveButton("打开系统设置",(d,w)->{try{startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+getPackageName())));}catch(ActivityNotFoundException ex){Toast.makeText(this,"设备未提供未知应用安装设置",Toast.LENGTH_LONG).show();}})
+          .setNegativeButton("返回",null).show();
+    }
+    private void installApk(Node n){
+        if(!isApk(n)||busy)return;
+        if(!getPackageManager().canRequestPackageInstalls()){unknownSources();return;}
+        confirm("安装 "+n.name+"？",n.remote?"从 SMB 读取 APK 到本机临时缓存，再打开 Android 安装界面。仅安装可信来源的 APK。":"使用 Android 系统安装界面确认安装。仅安装可信来源的 APK。",()->run(()->stageApk(n),file->{
+            if(!getPackageManager().canRequestPackageInstalls()){file.delete();unknownSources();return;}
+            Uri uri=ApkProvider.uri(this,file);
+            Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(uri,ApkProvider.MIME).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.setClipData(ClipData.newRawUri("APK",uri));
+            android.content.pm.ResolveInfo resolved=getPackageManager().resolveActivity(intent,android.content.pm.PackageManager.MATCH_DEFAULT_ONLY);
+            if(resolved==null||resolved.activityInfo==null||(resolved.activityInfo.applicationInfo.flags&(android.content.pm.ApplicationInfo.FLAG_SYSTEM|android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP))==0){file.delete();status.setText("未找到可信的系统 APK 安装器");return;}
+            intent.setComponent(new ComponentName(resolved.activityInfo.packageName,resolved.activityInfo.name));
+            try{startActivity(intent);status.setText("请在系统安装界面确认");}catch(Exception e){file.delete();status.setText("无法打开系统安装器："+e.getClass().getSimpleName());}
+        }));
+    }
+    private File stageApk(Node n)throws Exception{
+        File dir=ApkProvider.directory(this);if(!dir.isDirectory()&&!dir.mkdirs())throw new IOException("无法创建安装缓存");
+        File[] stale=dir.listFiles();if(stale!=null)for(File f:stale)if(f.isFile()&&f.getName().matches("apk-[A-Za-z0-9_-]+\\.apk")&&System.currentTimeMillis()-f.lastModified()>24*3600*1000L)f.delete();
+        long limit=Math.min(512L*1024*1024,Math.max(0,dir.getUsableSpace()-64L*1024*1024));
+        File target=File.createTempFile("apk-",".apk",dir);boolean success=false;
+        try{
+            if(n.remote){CIFSContext c=context();try(SmbFile a=SmbPaths.open(n.path,c)){if(a.isDirectory())throw new IOException("不是 APK 文件");long size=a.length();if(size<=0||size>limit)throw new IOException("APK 过大或空间不足");try(InputStream in=a.getInputStream()){copyApk(in,target,size,limit);}}finally{c.close();}}
+            else{File src=local(n.path);long size=src.length();if(!src.isFile()||size<=0||size>limit)throw new IOException("APK 无效、过大或空间不足");try(InputStream in=new FileInputStream(src)){copyApk(in,target,size,limit);}}
+            check();if(getPackageManager().getPackageArchiveInfo(target.getAbsolutePath(),0)==null)throw new IOException("无法识别 APK，暂不支持拆分安装包");
+            success=true;return target;
+        }finally{if(!success)target.delete();}
+    }
+    private void copyApk(InputStream in,File dst,long expected,long limit)throws IOException{
+        try(FileOutputStream out=new FileOutputStream(dst)){byte[] b=new byte[131072];long total=0;int count;while((count=in.read(b))!=-1){check();total+=count;if(total>limit||total>expected)throw new IOException("APK 大小发生变化或空间不足");out.write(b,0,count);}if(total!=expected)throw new IOException("APK 读取不完整");out.getFD().sync();}
+    }
     private void confirm(String title,String msg,Runnable op){new AlertDialog.Builder(this).setTitle(title).setMessage(msg).setPositiveButton("确认",(d,w)->op.run()).setNegativeButton("取消",null).show();}
     private void askName(String title,String val,Done<String> action){EditText e=new EditText(this);e.setSingleLine(true);e.setText(val);new AlertDialog.Builder(this).setTitle(title).setView(e).setPositiveButton("确定",(d,w)->{String n=e.getText().toString();if(n.isEmpty()||n.equals(".")||n.equals("..")||n.contains("/")||n.contains("\\")){status.setText("文件名无效");return;}action.done(n);}).setNegativeButton("取消",null).show();}
     private void newFolder(){if(remote&&(shares||remotePath.isEmpty()))return;final boolean r=remote;final String p=current();askName("新建文件夹","",name->run(()->{String dst=child(p,name,r,true);if(r){CIFSContext c=context();try(SmbFile f=SmbPaths.open(dst,c)){if(f.exists())throw new IOException("目标已存在");check();f.mkdir();}finally{c.close();}}else if(!local(dst).mkdir())throw new IOException("无法创建目录");return true;},v->show()));}
