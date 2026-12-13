@@ -1,0 +1,120 @@
+name: Build TVBox Cinema preview
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [tvbox-cinema]
+    paths:
+      - '.github/workflows/build-tvbox-cinema.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [Normal, Python]
+    env:
+      UPSTREAM_SHA: 258a5fef61578869ae905ca230bdde9e99fc19a8
+      BUILD_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.8'
+      - name: Fetch pinned TVBox OSC source
+        run: |
+          git init upstream
+          git -C upstream remote add origin https://github.com/takagen99/Box.git
+          git -C upstream fetch --depth=1 origin "$UPSTREAM_SHA"
+          git -C upstream checkout --detach FETCH_HEAD
+          git -C upstream submodule update --init --recursive --depth=1
+      - name: Apply Cinema preview theme
+        working-directory: upstream
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import re
+          import xml.etree.ElementTree as ET
+          root = Path("app/src/main/res")
+          changed = []
+          def replace(path, old, new):
+              p = Path(path)
+              s = p.read_text(encoding="utf-8")
+              if old not in s:
+                  raise SystemExit(f"Patch mismatch: {p}: {old}")
+              p.write_text(s.replace(old, new), encoding="utf-8")
+              changed.append(p)
+          def write(path, text):
+              p = Path(path)
+              p.write_text(text, encoding="utf-8")
+              changed.append(p)
+          replace("app/build.gradle", "applicationId 'com.github.tvbox.osc.tk'", "applicationId 'com.github.tvbox.cinema.preview'")
+          replace("app/build.gradle", 'versionName "1.0.".concat(buildTime())', 'versionName "0.1.0-cinema-preview"')
+          for p in (root/"values/strings.xml", root/"values-zh/strings.xml"):
+              replace(p, '<string name="app_name">TVBox</string>', '<string name="app_name">TVBox Cinema</string>')
+          for p in (root/"values/colors.xml", root/"values/styles.xml"):
+              s = p.read_text(encoding="utf-8")
+              colors = {"F80000":"65A9F5","601216":"1B3654","D81F26":"65A9F5","8C1418":"1B3654","32364E":"202C3B","6A6A6A":"252D38"}
+              # Change color values, not resource identifiers.
+              s = re.sub(r'#([0-9A-Fa-f]{8}|[0-9A-Fa-f]{6})(?![0-9A-Fa-f])', lambda m: '#' + (m[1][:-6] + colors.get(m[1][-6:].upper(), m[1][-6:])), s)
+              write(p, s)
+          ns = 'xmlns:android="http://schemas.android.com/apk/res/android"'
+          write(root/"drawable/cinema_background.xml", f'<shape {ns}><gradient android:angle="315" android:startColor="#172332" android:centerColor="#0E131B" android:endColor="#07090D"/></shape>')
+          write(root/"drawable/cinema_panel.xml", f'<shape {ns}><corners android:radius="18dp"/><solid android:color="#B31C2531"/><stroke android:width="1dp" android:color="#334B6075"/></shape>')
+          for name in ("button_dialog_vod", "shape_toplayout_tvname", "shape_source_flag_focus", "button_home_sort_focus"):
+              p = root/"drawable"/(name+".xml")
+              s = p.read_text(encoding="utf-8").replace('android:width="2mm"', 'android:width="2dp"').replace('android:color="@android:color/white"', 'android:color="#91C9FF"').replace('android:radius="20mm"', 'android:radius="24dp"')
+              write(p,s)
+          home = root/"layout/activity_home.xml"
+          replace(home, 'android:layout_height="match_parent">', 'android:layout_height="match_parent" android:background="@drawable/cinema_background">')
+          replace(home, 'android:id="@+id/topLayout"', 'android:id="@+id/topLayout" android:background="@drawable/cinema_panel" android:layout_marginStart="16dp" android:layout_marginEnd="16dp"')
+          replace(home, 'android:layout_width="match_parent"\n        android:layout_height="@dimen/vs_50"', 'android:layout_width="0dp"\n        android:layout_height="@dimen/vs_50"')
+          for p in changed:
+              if p.suffix == ".xml":
+                  ET.parse(p)
+          p = Path("pyramid/build.gradle")
+          write(p, re.sub(r'(?m)^.*buildPython.*python\.exe.*\n', '', p.read_text(encoding="utf-8")))
+          p = Path("gradle/wrapper/gradle-wrapper.properties")
+          replace(p, "https://mirrors.cloud.tencent.com/gradle/", "https://services.gradle.org/distributions/")
+          p = Path("build.gradle")
+          replace(p, 'maven { url "https://jitpack.io" }', 'maven { url "https://jitpack.io" }\n        maven { url "https://j4uq.github.io/crosswalk/releases/crosswalk/android/maven2" }')
+          Path("local.properties").write_text("")
+          print("Cinema preview patch applied.")
+          PY
+      - name: Install Android SDK
+        run: |
+          sdkmanager "platforms;android-34" "build-tools;30.0.3" "build-tools;34.0.0"
+      - name: Build signed debug APKs
+        working-directory: upstream
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace ":app:assembleArmeabiGeneric${BUILD_MODE}Debug" ":app:assembleArm64Generic${BUILD_MODE}Debug"
+      - name: Collect APKs and source patch
+        run: |
+          mkdir -p dist
+          shopt -s globstar nullglob
+          for f in upstream/app/build/outputs/apk/**/TVBox_debug-*.apk; do
+            cp "$f" "dist/Cinema-0.1.0-$(basename "$f")"
+          done
+          test "$(find dist -name '*.apk' | wc -l)" -eq 2
+          git -C upstream add -N app/src/main/res/drawable/cinema_background.xml app/src/main/res/drawable/cinema_panel.xml
+          git -C upstream diff > dist/cinema-source.patch
+          printf '%s\n' "$UPSTREAM_SHA" > dist/UPSTREAM_COMMIT.txt
+          (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVBox-Cinema-0.1.0-${{ matrix.mode }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
