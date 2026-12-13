@@ -32,6 +32,15 @@ jobs:
           yes | "$SDKMANAGER" --licenses >/dev/null || true
           "$SDKMANAGER" --channel=3 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.13113456'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare temporary CI signing key
+        working-directory: upstream-shizuku
+        shell: bash
+        run: |
+          umask 077
+          SIGNING_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$SIGNING_PASSWORD"
+          keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/shizuku-tv-ci.p12" -alias tv-lite-ci -keyalg RSA -keysize 3072 -validity 3650 -dname 'CN=TV Lite CI' -storepass "$SIGNING_PASSWORD" -keypass "$SIGNING_PASSWORD"
+          printf 'KEYSTORE_FILE=%s\nKEYSTORE_PASSWORD=%s\nKEYSTORE_ALIAS=tv-lite-ci\nKEYSTORE_ALIAS_PASSWORD=%s\n' "$RUNNER_TEMP/shizuku-tv-ci.p12" "$SIGNING_PASSWORD" "$SIGNING_PASSWORD" > signing.properties
       - name: Build ARMv7 release
         working-directory: upstream-shizuku
         run: |
