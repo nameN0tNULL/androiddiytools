@@ -38,24 +38,108 @@ public class MainActivity extends Activity {
     private static class Entry { String name,url; boolean dir; Entry(String n,String u,boolean d){name=n;url=u;dir=d;} }
     private int dp(float n){return Math.round(n*getResources().getDisplayMetrics().density);}
     private void immersive(){getWindow().getDecorView().setSystemUiVisibility(5894);}
-    @Override public void onCreate(Bundle b){super.onCreate(b);immersive();showConnect();}
-    private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(10));return d;}
+    @Override public void onCreate(Bundle b){super.onCreate(b);immersive();store=new ServerStore(this);showHome(true);}
+    private GradientDrawable bg(int color){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(dp(14));return d;}
     private TextView text(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextColor(Color.WHITE);t.setTextSize(size);return t;}
-    private LinearLayout page(String title){LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(dp(42),dp(24),dp(42),dp(22));l.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff32465f,0xff101721}));TextView h=text(title,28);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);l.addView(h);setContentView(l);return l;}
+    private LinearLayout page(String title){LinearLayout l=new LinearLayout(this);l.setOrientation(1);l.setPadding(dp(42),dp(24),dp(42),dp(22));l.setBackground(new GradientDrawable(GradientDrawable.Orientation.TL_BR,new int[]{0xff354b67,0xff121b2a,0xff0d131d}));TextView h=text(title,28);h.setTypeface(Typeface.DEFAULT,Typeface.BOLD);l.addView(h);setContentView(l);return l;}
     private Button button(String title,Runnable action){Button b=new Button(this);b.setText(title);b.setAllCaps(false);b.setTextSize(16);b.setTextColor(Color.WHITE);b.setBackground(bg(0xff283548));b.setFocusable(true);b.setOnFocusChangeListener((v,f)->{v.setBackground(bg(f?0xff477ab5:0xff283548));v.animate().scaleX(f?1.035f:1f).scaleY(f?1.035f:1f).setDuration(120).start();});b.setOnClickListener(v->action.run());return b;}
     private void row(LinearLayout l,View v){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,dp(48));p.setMargins(0,dp(5),0,dp(5));l.addView(v,p);}
     private EditText field(LinearLayout l,String hint,String value,boolean secret){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setText(value);e.setTextColor(Color.WHITE);e.setHintTextColor(0xffa8b5c9);e.setTextSize(17);if(secret)e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);row(l,e);return e;}
-    private String serverHost="";
-    private final ArrayList<String> shareNames=new ArrayList<>();
+    private ServerStore store;
+    private boolean homePage=false,editing=false;
+    private String serverHost="",connectionState="";
+    private String resumeFolder="";
+    private String activeLogin="";
+    private TextView connectionLabel;
+        private final ArrayList<String> shareNames=new ArrayList<>();
     private boolean sharePage=false;
+    private void applyProfile(ServerStore.Profile p){
+        closeSmb();serverHost=p.host;guestMode=p.guest;activeLogin=p.login;domain="";user=p.guest?"guest":p.login;password=store.password(p);
+        if(!guestMode&&user.contains("\\")){String[] split=user.split("\\\\",2);domain=split[0];user=split[1];}
+        shareNames.clear();shareNames.addAll(p.shares);root="";folder="";resumeFolder=p.lastFolder;connectionState="正在连接…";
+    }
+    private void showHome(boolean restore){
+        generation++;cancelDiscovery();playingScreen=false;homePage=true;sharePage=false;root="";folder="";
+        if(restore){
+            ServerStore.Profile p=store.last();
+            if(p==null){String h=getPreferences(0).getString("host","");if(validHost(h)&&getPreferences(0).getBoolean("guest",true)){p=new ServerStore.Profile(h,true,"");}}
+            if(p!=null){applyProfile(p);renderHome();refreshHome();return;}
+        }
+        renderHome();
+    }
+    private void renderHome(){
+        homePage=true;sharePage=false;playingScreen=false;
+        LinearLayout base=page("Player");
+        LinearLayout body=new LinearLayout(this);body.setOrientation(0);base.addView(body,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout nav=new LinearLayout(this);nav.setOrientation(1);nav.setPadding(0,dp(14),dp(20),0);body.addView(nav,new LinearLayout.LayoutParams(dp(180),-1));
+        row(nav,button("首页",()->{if(homePage)return;showHome(false);}));
+        row(nav,button("网络共享",()->showServerList()));
+        row(nav,button("添加服务器",()->{editing=false;showConnect();}));
+        row(nav,button("服务器设置",()->showServerSettings()));
+        LinearLayout main=new LinearLayout(this);main.setOrientation(1);main.setPadding(dp(12),dp(14),dp(5),0);body.addView(main,new LinearLayout.LayoutParams(0,-1,1));
+        connectionLabel=text(serverHost.isEmpty()?"私人影音 · 网络共享":serverHost+"  ·  "+connectionState,15);connectionLabel.setTextColor(0xffb9c9dd);main.addView(connectionLabel);
+        ScrollView scroll=new ScrollView(this);scroll.setClipToPadding(false);scroll.setPadding(dp(5),dp(10),dp(10),dp(10));main.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout contents=new LinearLayout(this);contents.setOrientation(1);scroll.addView(contents);
+        View first=null;
+        if(!resumeFolder.isEmpty()&&validFolder(resumeFolder)){
+            contents.addView(text("继续浏览",20));
+            Button last=card("▸  "+Uri.decode(resumeFolder.substring(resumeFolder.lastIndexOf('/',resumeFolder.length()-2)+1)).replace("/",""),"上次打开的位置",()->openFolder(resumeFolder));
+            row(contents,last);first=last;
+        }
+        contents.addView(text("我的共享",22));
+        if(shareNames.isEmpty())row(contents,button(serverHost.isEmpty()?"添加 SMB 服务器":"重新连接",()->{if(serverHost.isEmpty()){editing=false;showConnect();}else refreshHome();}));
+        else{
+            LinearLayout line=null;
+            for(int i=0;i<shareNames.size();i++){
+                if(i%3==0){line=new LinearLayout(this);line.setClipChildren(false);line.setClipToPadding(false);contents.addView(line,new LinearLayout.LayoutParams(-1,dp(100)));}
+                String name=shareNames.get(i);Button tile=card("▰  "+name,serverHost,()->openFolder("smb://"+serverHost+"/"+Uri.encode(name)+"/"));
+                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(0,-1,1);lp.setMargins(dp(5),dp(6),dp(5),dp(6));line.addView(tile,lp);if(first==null)first=tile;
+                if(i==shareNames.size()-1)for(int j=(i%3)+1;j<3;j++)line.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+            }
+        }
+        row(contents,button("刷新共享",()->{if(!serverHost.isEmpty())refreshHome();else{editing=false;showConnect();}}));
+        if(first!=null)first.requestFocus();else nav.getChildAt(2).requestFocus();
+    }
+    private Button card(String name,String sub,Runnable run){
+        Button b=button(name+"\n"+sub,run);b.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);b.setPadding(dp(18),dp(8),dp(12),dp(8));b.setTextSize(18);b.setMaxLines(3);b.setOnFocusChangeListener((v,f)->{GradientDrawable d=bg(f?0xff526f96:0xff293b50);if(f)d.setStroke(dp(2),0xffe2edff);v.setBackground(d);v.setElevation(f?dp(12):0);v.animate().scaleX(f?1.06f:1).scaleY(f?1.06f:1).setDuration(140).start();});b.setBackground(bg(0xff293b50));return b;
+    }
+    private boolean validFolder(String url){return url.startsWith("smb://"+serverHost+"/")&&url.endsWith("/")&&url.length()>("smb://"+serverHost+"/").length();}
+    private void openFolder(String url){
+        if(!validFolder(url))return;
+        if(!guestMode&&password==null){editing=true;showConnect();return;}
+        String base="smb://"+serverHost+"/";String relative=url.substring(base.length());int slash=relative.indexOf('/');if(slash<0)return;
+        String chosen=Uri.decode(relative.substring(0,slash));if(!shareNames.contains(chosen))return;
+        cancelDiscovery();root=base+relative.substring(0,slash+1);homePage=false;sharePage=false;browse(url);
+    }
+    private void refreshHome(){
+        if(serverHost.isEmpty())return;
+        if(!guestMode&&password==null){connectionState="需要重新输入密码";if(connectionLabel!=null)connectionLabel.setText(serverHost+" · "+connectionState);editing=true;showConnect();return;}
+        loadShares();
+    }
+    private void showServerList(){
+        generation++;cancelDiscovery();homePage=false;sharePage=false;folder="";root="";
+        LinearLayout l=page("网络共享");
+        row(l,button("返回首页",()->showHome(false)));
+        for(ServerStore.Profile p:store.all())row(l,card(p.host,p.guest?"匿名访问":"账号访问",()->{applyProfile(p);renderHome();refreshHome();}));
+        row(l,button("添加服务器",()->{editing=false;showConnect();}));
+    }
+    private void showServerSettings(){
+        generation++;cancelDiscovery();homePage=false;sharePage=false;folder="";root="";
+        LinearLayout l=page("服务器设置");row(l,button("返回首页",()->showHome(false)));
+        if(!serverHost.isEmpty()){
+            l.addView(text(serverHost,20));
+            row(l,button("修改连接",()->{editing=true;showConnect();}));
+            row(l,button("移除服务器",()->new AlertDialog.Builder(this).setTitle("移除 "+serverHost+"？").setMessage("仅清除本机连接记录，不修改共享文件。").setPositiveButton("移除",(d,w)->{store.remove(serverHost);getPreferences(0).edit().remove("host").remove("share").remove("user").apply();closeSmb();serverHost="";shareNames.clear();resumeFolder="";showHome(true);}).setNegativeButton("取消",null).show()));
+        }
+    }
     private void showConnect(){
-        playingScreen=false;sharePage=false;generation++;folder="";root="";
-        LinearLayout l=page("Player Lite  ·  SMB");
+        playingScreen=false;homePage=false;sharePage=false;generation++;folder="";root="";
+        LinearLayout l=page(editing?"修改服务器":"添加服务器");
         android.content.SharedPreferences pref=getPreferences(0);
-        EditText host=field(l,"服务器 IP 或主机名",pref.getString("host",""),false);
-        CheckBox guest=new CheckBox(this);guest.setText("匿名访问（Guest，无需密码）");guest.setTextColor(Color.WHITE);guest.setChecked(pref.getBoolean("guest",pref.getString("user","").isEmpty()||pref.getString("user","").equalsIgnoreCase("guest")));l.addView(guest);
-        EditText u=field(l,"用户名",pref.getString("user",""),false);
-        EditText p=field(l,"密码（仅本次会话）",password,true);
+        EditText host=field(l,"服务器 IP 或主机名",editing?serverHost:"",false);
+        CheckBox guest=new CheckBox(this);guest.setText("匿名访问（Guest，无需密码）");guest.setTextColor(Color.WHITE);guest.setChecked(editing?guestMode:true);l.addView(guest);
+        EditText u=field(l,"用户名",editing?activeLogin:"",false);
+        EditText p=field(l,"密码",editing&&password!=null?password:"",true);
         u.setVisibility(guest.isChecked()?View.GONE:View.VISIBLE);p.setVisibility(guest.isChecked()?View.GONE:View.VISIBLE);
         guest.setOnCheckedChangeListener((v,on)->{u.setVisibility(on?View.GONE:View.VISIBLE);p.setVisibility(on?View.GONE:View.VISIBLE);if(on){u.setText("");p.setText("");}});
         status=text("选择服务器后自动列出共享目录",15);
@@ -64,7 +148,7 @@ public class MainActivity extends Activity {
         tools.addView(scan,new LinearLayout.LayoutParams(0,dp(48),1));
         Button connect=button("连接",()->connectServer(host,u,p,guest));
         LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(0,dp(48),1);sp.leftMargin=dp(12);tools.addView(connect,sp);
-        row(l,tools);l.addView(status);if(host.getText().length()==0)scan.requestFocus();else connect.requestFocus();
+        row(l,tools);row(l,button("返回首页",()->showHome(true)));l.addView(status);if(host.getText().length()==0)scan.requestFocus();else connect.requestFocus();
     }
     private boolean validHost(String host){return host.matches("[A-Za-z0-9.-]+")&&!host.startsWith(".")&&!host.endsWith(".");}
     private Future<?> discovery;
@@ -104,17 +188,15 @@ public class MainActivity extends Activity {
         String h=host.getText().toString().trim(),login=u.getText().toString().trim();
         if(!validHost(h)){status.setText("请输入有效服务器 IP");return;}
         if(!guest.isChecked()&&login.isEmpty()){status.setText("请输入用户名，或启用匿名访问");return;}
-        closeSmb();serverHost=h;guestMode=guest.isChecked();domain="";user=guestMode?"guest":login;
+        closeSmb();serverHost=h;guestMode=guest.isChecked();activeLogin=guestMode?"":login;domain="";user=guestMode?"guest":login;
         if(!guestMode&&login.contains("\\")){String[] split=login.split("\\\\",2);domain=split[0];user=split[1];}
-        password=guestMode?"":p.getText().toString();root="";folder="";shareNames.clear();
-        getPreferences(0).edit().putString("host",h).putString("user",guestMode?"":login).putBoolean("guest",guestMode).remove("share").apply();
-        loadShares();
+        password=guestMode?"":p.getText().toString();root="";folder="";shareNames.clear();resumeFolder="";connectionState="正在连接…";
+        renderHome();loadShares();
     }
     private void loadShares(){
-        cancelDiscovery();sharePage=true;playingScreen=false;folder="";root="";
+        cancelDiscovery();homePage=true;sharePage=false;playingScreen=false;folder="";root="";
         int token=++generation;String h=serverHost;
-        LinearLayout l=page("共享目录");l.addView(text(h,16));l.addView(text("正在连接服务器…",18));
-        row(l,button("返回",()->{generation++;cancelDiscovery();closeSmb();showConnect();}));
+        connectionState="正在连接…";if(connectionLabel!=null)connectionLabel.setText(h+" · "+connectionState);
         final boolean anonymous=guestMode;final String dom=domain,name=user,secret=password;
         discovery=io.submit(()->{
             try{
@@ -127,26 +209,18 @@ public class MainActivity extends Activity {
                     for(SmbFile f:server.listFiles()){try(SmbFile item=f){String n=item.getName();if(n.endsWith("/"))n=n.substring(0,n.length()-1);if(item.getType()==jcifs.SmbConstants.TYPE_SHARE&&!n.endsWith("$"))names.add(n);}}
                 }finally{context.close();}
                 Collections.sort(names,String.CASE_INSENSITIVE_ORDER);
-                ui.post(()->{if(token!=generation||isFinishing()||isDestroyed())return;discovery=null;shareNames.clear();shareNames.addAll(names);showShares();});
-            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){discovery=null;LinearLayout err=page("连接失败");err.addView(text("无法读取共享目录，请检查访问权限或账号密码。",18));err.addView(text(e.getClass().getSimpleName(),14));row(err,button("返回",()->{closeSmb();showConnect();}));android.util.Log.w("PlayerLite","SMB share enumeration failed",e);}});}
+                ui.post(()->{if(token!=generation||isFinishing()||isDestroyed())return;discovery=null;shareNames.clear();shareNames.addAll(names);connectionState="已连接";ServerStore.Profile profile=new ServerStore.Profile(h,anonymous,activeLogin);profile.shares.addAll(names);profile.lastFolder=resumeFolder;store.save(profile,secret);getPreferences(0).edit().remove("host").remove("share").remove("user").apply();renderHome();});
+            }catch(Exception e){ui.post(()->{if(token==generation&&!isFinishing()&&!isDestroyed()){discovery=null;connectionState="未连接 · "+e.getClass().getSimpleName();if(connectionLabel!=null)connectionLabel.setText(h+" · "+connectionState);android.util.Log.w("PlayerLite","SMB share enumeration failed",e);}});}
         });
     }
-    private void showShares(){
-        sharePage=true;playingScreen=false;folder="";root="";
-        LinearLayout l=page("共享目录");l.addView(text(serverHost+" · "+shareNames.size()+" 个共享",16));
-        LinearLayout nav=new LinearLayout(this);nav.addView(button("返回",()->{closeSmb();showConnect();}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->loadShares()),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);
-        ListView list=new ListView(this);ArrayList<String> names=new ArrayList<>(shareNames);
-        list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names));
-        list.setOnItemClickListener((a,v,pos,id)->{sharePage=false;root="smb://"+serverHost+"/"+Uri.encode(names.get(pos))+"/";browse(root);});
-        l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!names.isEmpty())list.requestFocus();else l.addView(text("没有可访问的共享目录",18));
-    }
+    private void showShares(){generation++;cancelDiscovery();folder="";root="";renderHome();}
     private boolean isVideo(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(mkv|mp4|m4v|avi|mov|ts|m2ts|webm|mpg|mpeg|wmv|flv|vob)$");}
     private boolean isSub(String n){return n.toLowerCase(Locale.ROOT).matches(".*\\.(srt|ass|ssa|sub|idx|vtt|sup)$");}
     private CIFSContext guestContext(CIFSContext base){return base.withCredentials(new NtlmPasswordAuthenticator("","guest","",NtlmPasswordAuthenticator.AuthenticationType.GUEST));}
     private void connectIfNeeded() throws Exception {if(smb!=null)return;Properties p=new Properties();p.setProperty("jcifs.smb.client.minVersion","SMB202");p.setProperty("jcifs.smb.client.maxVersion","SMB311");p.setProperty("jcifs.smb.client.connTimeout","8000");p.setProperty("jcifs.smb.client.responseTimeout","12000");BaseContext base=new BaseContext(new PropertyConfiguration(p));smb=guestMode?guestContext(base):base.withCredentials(new NtlmPasswordAuthenticator(domain,user,password));}
-    private void browse(String target){playingScreen=false;int token=++generation;LinearLayout l=page("共享文件");l.addView(text("正在读取…",18));io.execute(()->{try{connectIfNeeded();ArrayList<Entry> data=new ArrayList<>();try(SmbFile dir=new SmbFile(target,smb)){for(SmbFile f:dir.listFiles()){try(SmbFile item=f){String n=item.getName();boolean d=item.isDirectory();if(d||isVideo(n)||isSub(n))data.add(new Entry(n,item.getURL().toExternalForm(),d));}}}data.sort(Comparator.<Entry,Boolean>comparing(e->!e.dir).thenComparing(e->e.name,String.CASE_INSENSITIVE_ORDER));ui.post(()->{if(token!=generation)return;folder=target;entries=data;showFiles();});}catch(Exception e){ui.post(()->{if(token==generation){LinearLayout error=page("无法连接共享");error.addView(text("连接失败："+e.getClass().getSimpleName()+"。请检查共享名称和访问权限。",18));android.util.Log.w("PlayerLite","SMB browse failed",e);row(error,button("返回",()->{closeSmb();showShares();}));}});}});}
+    private void browse(String target){homePage=false;playingScreen=false;int token=++generation;LinearLayout l=page("共享文件");l.addView(text("正在读取…",18));io.execute(()->{try{connectIfNeeded();ArrayList<Entry> data=new ArrayList<>();try(SmbFile dir=new SmbFile(target,smb)){for(SmbFile f:dir.listFiles()){try(SmbFile item=f){String n=item.getName();boolean d=item.isDirectory();if(d||isVideo(n)||isSub(n))data.add(new Entry(n,item.getURL().toExternalForm(),d));}}}data.sort(Comparator.<Entry,Boolean>comparing(e->!e.dir).thenComparing(e->e.name,String.CASE_INSENSITIVE_ORDER));ui.post(()->{if(token!=generation)return;folder=target;resumeFolder=target;connectionState="已连接";entries=data;store.saveFolder(serverHost,target);showFiles();});}catch(Exception e){ui.post(()->{if(token==generation){LinearLayout error=page("无法连接共享");error.addView(text("连接失败："+e.getClass().getSimpleName()+"。请检查共享名称和访问权限。",18));android.util.Log.w("PlayerLite","SMB browse failed",e);row(error,button("返回",()->{closeSmb();showShares();}));}});}});}
     private void closeSmb(){CIFSContext old=smb;smb=null;if(old!=null)io.execute(()->{try{old.close();}catch(Exception ignored){}});}
-    private void showFiles(){playingScreen=false;LinearLayout l=page("共享文件");l.addView(text(Uri.decode(folder),15));LinearLayout nav=new LinearLayout(this);nav.setOrientation(0);nav.addView(button("返回上级",()->{if(folder.equals(root)){showShares();}else{String s=folder.endsWith("/")?folder.substring(0,folder.length()-1):folder;String parent=s.substring(0,s.lastIndexOf('/')+1);browse(parent.startsWith(root)?parent:root);}}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->browse(folder)),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);ListView list=new ListView(this);ArrayList<Entry> visible=new ArrayList<>();ArrayList<String> names=new ArrayList<>();for(Entry e:entries)if(e.dir||isVideo(e.name)){visible.add(e);names.add((e.dir?"▸  ":"▶  ")+e.name);}list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names));list.setOnItemClickListener((a,v,pos,id)->{Entry e=visible.get(pos);if(e.dir)browse(e.url);else prepare(e);});l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!visible.isEmpty())list.requestFocus();else l.addView(text("没有视频或文件夹",16));}
+    private void showFiles(){playingScreen=false;LinearLayout l=page("共享文件");l.addView(text(Uri.decode(folder),15));LinearLayout nav=new LinearLayout(this);nav.setOrientation(0);nav.addView(button("返回上级",()->{if(folder.equals(root)){showShares();}else{String s=folder.endsWith("/")?folder.substring(0,folder.length()-1):folder;String parent=s.substring(0,s.lastIndexOf('/')+1);browse(parent.startsWith(root)?parent:root);}}),new LinearLayout.LayoutParams(0,dp(44),1));nav.addView(button("刷新",()->browse(folder)),new LinearLayout.LayoutParams(0,dp(44),1));l.addView(nav);ListView list=new ListView(this);ArrayList<Entry> visible=new ArrayList<>();ArrayList<String> names=new ArrayList<>();for(Entry e:entries)if(e.dir||isVideo(e.name)){visible.add(e);names.add((e.dir?"▸  ":"▶  ")+e.name);}list.setDivider(null);list.setDividerHeight(dp(5));list.setClipToPadding(false);list.setPadding(dp(4),dp(8),dp(4),dp(8));list.setSelector(bg(0xff526f96));list.setAdapter(new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1,names){@Override public View getView(int pos,View recycled,android.view.ViewGroup parent){TextView t=(TextView)super.getView(pos,recycled,parent);t.setTextSize(18);t.setTextColor(0xffeff5ff);t.setPadding(dp(20),dp(12),dp(20),dp(12));t.setMinHeight(dp(52));return t;}});list.setOnItemClickListener((a,v,pos,id)->{Entry e=visible.get(pos);if(e.dir)browse(e.url);else prepare(e);});l.addView(list,new LinearLayout.LayoutParams(-1,0,1));if(!visible.isEmpty())list.requestFocus();else l.addView(text("没有视频或文件夹",16));}
     private String stem(String n){int i=n.lastIndexOf('.');return (i>0?n.substring(0,i):n).toLowerCase(Locale.ROOT);}
     private boolean match(Entry sub,Entry movie){String a=stem(sub.name),b=stem(movie.name);return a.equals(b)||a.startsWith(b+".")||a.startsWith(b+"_");}
     private File fetchSub(Entry e,File dir) throws Exception {String safe=e.name.replaceAll("[^\\p{L}\\p{N}._ -]","_");if(safe.equals(".")||safe.equals(".."))throw new IOException();File out=new File(dir,safe);try(SmbFile remote=new SmbFile(e.url,smb);InputStream in=remote.getInputStream();OutputStream dest=new FileOutputStream(out)){byte[] b=new byte[32768];int n;long total=0;while((n=in.read(b))!=-1){total+=n;if(total>32L*1024*1024)throw new IOException("subtitle too large");dest.write(b,0,n);}}catch(Exception ex){out.delete();throw ex;}return out;}
@@ -160,7 +234,8 @@ public class MainActivity extends Activity {
     private void releasePlayer(){ui.removeCallbacks(tick);if(player!=null){long t=player.getTime();if(t>0&&!video.isEmpty())getPreferences(0).edit().putLong("resume:"+video,t).apply();player.setEventListener(null);player.stop();player.detachViews();player.release();player=null;}if(vlc!=null){vlc.release();vlc=null;}getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);}
     private void stopAndBrowse(){playingScreen=false;generation++;releasePlayer();showFiles();}
     @Override public boolean onKeyDown(int code,KeyEvent event){if(playingScreen&&player!=null){if(code==KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE){toggle();return true;}if(code==KeyEvent.KEYCODE_MEDIA_REWIND){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_MEDIA_FAST_FORWARD){seek(10000);return true;}if(controls.getVisibility()!=View.VISIBLE){if(code==KeyEvent.KEYCODE_DPAD_CENTER){toggle();return true;}if(code==KeyEvent.KEYCODE_DPAD_LEFT){seek(-10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_RIGHT){seek(10000);return true;}if(code==KeyEvent.KEYCODE_DPAD_DOWN||code==KeyEvent.KEYCODE_DPAD_UP){controls.setVisibility(View.VISIBLE);controls.findFocus();return true;}}}return super.onKeyDown(code,event);}
-    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){showShares();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else if(sharePage){generation++;cancelDiscovery();closeSmb();showConnect();}else super.onBackPressed();}
-    @Override protected void onStop(){super.onStop();if(discovery!=null||discoveryDialog!=null){generation++;cancelDiscovery();}if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
+    @Override public void onBackPressed(){if(playingScreen){if(controls.getVisibility()==View.VISIBLE){controls.setVisibility(View.GONE);return;}stopAndBrowse();}else if(!folder.isEmpty()&&smb!=null){if(folder.equals(root)){showShares();}else{String s=folder.substring(0,folder.length()-(folder.endsWith("/")?1:0));browse(s.substring(0,s.lastIndexOf('/')+1));}}else if(!homePage){showHome(false);}else super.onBackPressed();}
+    @Override protected void onStop(){super.onStop();if(discovery!=null||discoveryDialog!=null){generation++;cancelDiscovery();if(homePage&&connectionLabel!=null){connectionState="待连接";connectionLabel.setText(serverHost+" · "+connectionState);}}if(playingScreen){playingScreen=false;releasePlayer();showFiles();}}
+    @Override protected void onResume(){super.onResume();if(homePage&&!serverHost.isEmpty()&&connectionState.equals("待连接"))refreshHome();}
     @Override protected void onDestroy(){generation++;cancelDiscovery();releasePlayer();closeSmb();io.shutdown();super.onDestroy();}
 }
