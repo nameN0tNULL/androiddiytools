@@ -124,6 +124,8 @@ public class MainActivity extends Activity {
         discovery=io.submit(()->{
             try{
                 Properties opts=new Properties();opts.setProperty("jcifs.smb.client.minVersion","SMB202");opts.setProperty("jcifs.smb.client.maxVersion","SMB311");opts.setProperty("jcifs.smb.client.connTimeout","5000");opts.setProperty("jcifs.smb.client.responseTimeout","8000");
+                // Guest sessions lack an IPC signing key; only relax the IPC requirement for explicitly selected guest enumeration.
+                if(anonymous)opts.setProperty("jcifs.smb.client.ipcSigningEnforced","false");
                 String dom="",name=login;if(login.contains("\\")){String[] split=login.split("\\\\",2);dom=split[0];name=split[1];}
                 CIFSContext base=new BaseContext(new PropertyConfiguration(opts));
                 CIFSContext context=anonymous?guestContext(base):base.withCredentials(new NtlmPasswordAuthenticator(dom,name,secret));
