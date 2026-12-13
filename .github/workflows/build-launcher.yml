@@ -2,9 +2,7 @@ name: Build TV Lite Launcher APK
 on:
   workflow_dispatch:
   push:
-    paths:
-      - 'launcher/**'
-      - '.github/workflows/build-launcher.yml'
+    branches: [tv-lite-ci]
 permissions:
   contents: read
 jobs:
