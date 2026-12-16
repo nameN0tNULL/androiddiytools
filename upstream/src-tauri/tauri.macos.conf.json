@@ -1,12 +1,9 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "identifier": "com.dvc.core.exe",
-  "productName": "dvc-core-exe",
+  "identifier": "io.github.clash-verge-rev.clash-verge-rev",
+  "productName": "Clash Verge",
   "bundle": {
-    "targets": [
-      "app",
-      "dmg"
-    ],
+    "targets": ["app", "dmg"],
     "macOS": {
       "frameworks": [],
       "minimumSystemVersion": "11.0",

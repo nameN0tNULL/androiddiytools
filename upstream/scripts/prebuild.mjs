@@ -276,8 +276,8 @@ function mihomoAlpha() {
   const isWin = platform === 'win32'
   const urlExt = isWin ? 'zip' : 'gz'
   return {
-    name: 'dvc-core-exe-alpha',
-    targetFile: `dvc-core-exe-alpha-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
+    name: 'verge-mihomo-alpha',
+    targetFile: `verge-mihomo-alpha-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
     exeFile: `${name}${isWin ? '.exe' : ''}`,
     zipFile: `${name}-${META_ALPHA_VERSION}.${urlExt}`,
     downloadURL: `${META_ALPHA_URL_PREFIX}/${name}-${META_ALPHA_VERSION}.${urlExt}`,
@@ -289,8 +289,8 @@ function mihomo() {
   const isWin = platform === 'win32'
   const urlExt = isWin ? 'zip' : 'gz'
   return {
-    name: 'dvc-core-exe-core',
-    targetFile: `dvc-core-exe-core-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
+    name: 'verge-mihomo',
+    targetFile: `verge-mihomo-${SIDECAR_HOST}${isWin ? '.exe' : ''}`,
     exeFile: `${name}${isWin ? '.exe' : ''}`,
     zipFile: `${name}-${META_VERSION}.${urlExt}`,
     downloadURL: `${META_URL_PREFIX}/${META_VERSION}/${name}-${META_VERSION}.${urlExt}`,
@@ -510,9 +510,9 @@ const resolvePlugin = async () => {
 // Service executable permissions
 const resolveServicePermission = async () => {
   const serviceExecutables = [
-    'dvc-core-exe-service*',
-    'dvc-core-exe-service-install*',
-    'dvc-core-exe-service-uninstall*',
+    'clash-verge-service*',
+    'clash-verge-service-install*',
+    'clash-verge-service-uninstall*',
   ]
   const hashCache = await loadHashCache()
   let hasChanges = false
@@ -555,7 +555,7 @@ function serviceFileInfo(name) {
   const suffix = platform === 'linux' ? `-${SIDECAR_HOST}` : ''
   return {
     sourceFile: `${name}${ext}`,
-    targetFile: `${name.replace('clash-verge-service', 'dvc-core-exe-service')}${suffix}${ext}`,
+    targetFile: `${name}${suffix}${ext}`,
   }
 }
 
@@ -678,8 +678,8 @@ const CORE_HASHES_NSH = path.join(
 async function resolveCoreHashes() {
   const lines = []
   for (const [define, name] of [
-    ['MIHOMO_SHA256', 'dvc-core-exe-core'],
-    ['MIHOMO_ALPHA_SHA256', 'dvc-core-exe-alpha'],
+    ['MIHOMO_SHA256', 'verge-mihomo'],
+    ['MIHOMO_ALPHA_SHA256', 'verge-mihomo-alpha'],
   ]) {
     const sidecar = path.join(SIDECAR_DIR, `${name}-${SIDECAR_HOST}.exe`)
     const digest = createHash('sha256')
@@ -730,13 +730,13 @@ const resolveUnSetDnsScript = () =>
 
 const tasks = [
   {
-    name: 'dvc-core-exe-alpha',
+    name: 'verge-mihomo-alpha',
     func: () =>
       getLatestAlphaVersion().then(() => resolveSidecar(mihomoAlpha())),
     retry: 5,
   },
   {
-    name: 'dvc-core-exe-core',
+    name: 'verge-mihomo',
     func: () => getLatestReleaseVersion().then(() => resolveSidecar(mihomo())),
     retry: 5,
   },

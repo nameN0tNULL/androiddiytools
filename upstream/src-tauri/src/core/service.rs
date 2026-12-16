@@ -442,7 +442,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path =
-        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("dvc-core-exe-service-uninstall.exe")))?;
+        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-verge-service-uninstall.exe")))?;
 
     let status = run_maybe_elevated(&uninstall_path, true)?;
     ensure_uninstall_success(&status)
@@ -453,7 +453,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path = uninstaller_tool_path(|| {
-        Ok(tauri::utils::platform::current_exe()?.with_file_name("dvc-core-exe-service-uninstall"))
+        Ok(tauri::utils::platform::current_exe()?.with_file_name("clash-verge-service-uninstall"))
     })?;
 
     let elevator = crate::utils::help::linux_elevator();
@@ -501,7 +501,7 @@ fn uninstall_service() -> Result<()> {
     logging!(info, Type::Service, "uninstall service");
 
     let uninstall_path =
-        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("dvc-core-exe-service-uninstall")))?;
+        uninstaller_tool_path(|| Ok(dirs::service_path()?.with_file_name("clash-verge-service-uninstall")))?;
 
     let uninstall_shell: String = uninstall_path.to_string_lossy().into_owned();
 

@@ -3,7 +3,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "active": true,
-    "longDescription": "dvc-core-exe",
+    "longDescription": "Clash Verge Rev",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -12,18 +12,13 @@
       "icons/icon.ico",
       "icons/Assets.car"
     ],
-    "resources": [
-      "resources"
-    ],
-    "publisher": "dvc-core-exe",
-    "externalBin": [
-      "sidecar/dvc-core-exe-core",
-      "sidecar/dvc-core-exe-alpha"
-    ],
+    "resources": ["resources"],
+    "publisher": "Clash Verge Rev",
+    "externalBin": ["sidecar/verge-mihomo", "sidecar/verge-mihomo-alpha"],
     "copyright": "GNU General Public License v3.0",
     "category": "DeveloperTool",
-    "shortDescription": "dvc-core-exe",
-    "createUpdaterArtifacts": false
+    "shortDescription": "Clash Verge Rev",
+    "createUpdaterArtifacts": true
   },
   "build": {
     "beforeBuildCommand": "pnpm run web:build",
@@ -32,8 +27,8 @@
     "devUrl": "http://localhost:3000/",
     "removeUnusedCommands": true
   },
-  "productName": "dvc-core-exe",
-  "identifier": "com.dvc.core.exe",
+  "productName": "Clash Verge",
+  "identifier": "io.github.clash-verge-rev.clash-verge-rev",
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQyOEMyRjBCQkVGOUJEREYKUldUZnZmbStDeStNMHU5Mmo1N24xQXZwSVRYbXA2NUpzZE5oVzlqeS9Bc0t6RVV4MmtwVjBZaHgK",
@@ -48,25 +43,17 @@
     },
     "deep-link": {
       "desktop": {
-        "schemes": [
-          "clash",
-          "clash-verge"
-        ]
+        "schemes": ["clash", "clash-verge"]
       }
     }
   },
   "app": {
     "security": {
-      "capabilities": [
-        "desktop-capability",
-        "migrated"
-      ],
+      "capabilities": ["desktop-capability", "migrated"],
       "assetProtocol": {
         "enable": true,
         "scope": {
-          "allow": [
-            "**"
-          ],
+          "allow": ["**"],
           "requireLiteralLeadingDot": false
         }
       },
