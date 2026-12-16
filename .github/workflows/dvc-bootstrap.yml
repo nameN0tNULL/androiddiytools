@@ -43,6 +43,67 @@ jobs:
             git commit -m 'vendor: import pinned upstream macOS source'
             git push origin HEAD:dvc-core-exe-macos-arm64
           fi
+      - name: Checkout matching service source
+        uses: actions/checkout@v4
+        with:
+          repository: clash-verge-rev/clash-verge-service-ipc
+          ref: a9fc7314802ded05fef1a5e3e6860365983ac64e
+          path: service-source
+          persist-credentials: false
+      - name: Vendor and rebrand macOS service binaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -f destination/upstream/vendor/dvc-service/Cargo.toml ]; then
+            echo 'Branded service source already present.'
+            exit 0
+          fi
+          mkdir -p destination/upstream/vendor/dvc-service
+          rsync -a --exclude='/.git' --exclude='/.github' service-source/ destination/upstream/vendor/dvc-service/
+          python3 - <<'PY'
+          import pathlib, re
+          root=pathlib.Path('destination/upstream')
+          service=root/'vendor/dvc-service'
+          rewritten=0
+          for path in service.rglob('*'):
+              if not path.is_file() or path.stat().st_size > 2_000_000:
+                  continue
+              if path.suffix not in {'.rs','.toml','.plist','.tmpl','.sh','.json','.md','.yaml','.yml'}:
+                  continue
+              try:
+                  old=path.read_text(encoding='utf8')
+              except (UnicodeDecodeError, OSError):
+                  continue
+              new=(old.replace('verge-mihomo-alpha','dvc-core-exe-alpha')
+                        .replace('verge-mihomo','dvc-core-exe-core')
+                        .replace('clash-verge-service','dvc-core-exe-service')
+                        .replace('Clash Verge Service','dvc-core-exe service')
+                        .replace('io.github.clash-verge-rev.clash-verge-rev','com.dvc.core.exe'))
+              if new!=old:
+                  path.write_text(new,encoding='utf8')
+                  rewritten+=1
+          cargo=root/'src-tauri/Cargo.toml'
+          old=cargo.read_text()
+          new,count=re.subn(r'^clash_verge_service_ipc\s*=\s*\{[^\n]+\}', 'clash_verge_service_ipc = { path = "../vendor/dvc-service", version = "2.8.2", default-features = false, features = ["client"] }', old, count=1, flags=re.M)
+          if count!=1:
+              raise SystemExit('Could not patch service dependency to local vendored source')
+          cargo.write_text(new)
+          pre=root/'scripts/prebuild.mjs'
+          old=pre.read_text()
+          start=old.index('const SERVICE_BINARIES = [')
+          end=old.index(']\n',start)+2
+          block=old[start:end].replace('clash-verge-service','dvc-core-exe-service')
+          pre.write_text(old[:start]+block+old[end:])
+          print(f'Updated {rewritten} service source files and linked local dependency')
+          PY
+          cd destination
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add upstream/vendor/dvc-service upstream/src-tauri/Cargo.toml upstream/scripts/prebuild.mjs
+          if ! git diff --cached --quiet; then
+            git commit -m 'vendor: compile custom DVC service with consistent process names'
+            git push origin HEAD:dvc-core-exe-macos-arm64
+          fi
   build:
     needs: import-source
     runs-on: macos-15
