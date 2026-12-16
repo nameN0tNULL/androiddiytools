@@ -16,9 +16,11 @@ jobs:
       HUSKY: '0'
       NODE_OPTIONS: '--max-old-space-size=4096'
     steps:
-      - name: Checkout DVC source branch
+      - name: Checkout upstream source
         uses: actions/checkout@v4
         with:
+          repository: clash-verge-rev/clash-verge-rev
+          ref: 791aeebe3cc2fe47ad82f9394e4c8ff2d896f305
           path: upstream
           persist-credentials: false
       - name: Install Rust
