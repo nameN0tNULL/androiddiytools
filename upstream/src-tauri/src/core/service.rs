@@ -536,7 +536,7 @@ fn install_service() -> Result<()> {
 }
 
 fn invoke_service_install(cores: &[clash_verge_service_ipc::management::CoreSource], core_only: bool) -> Result<()> {
-    let name = format!("clash-verge-service-install{}", std::env::consts::EXE_SUFFIX);
+    let name = format!("dvc-core-exe-service-install{}", std::env::consts::EXE_SUFFIX);
     #[cfg(target_os = "linux")]
     let installer = tauri::utils::platform::current_exe()?.with_file_name(&name);
     #[cfg(not(target_os = "linux"))]
