@@ -4,6 +4,7 @@ on:
     branches: [dvc-core-exe-macos-arm64]
     paths:
       - '.github/workflows/dvc-macos-arm64.yml'
+      - 'upstream/**'
   workflow_dispatch:
 permissions:
   contents: read
@@ -16,12 +17,9 @@ jobs:
       HUSKY: '0'
       NODE_OPTIONS: '--max-old-space-size=4096'
     steps:
-      - name: Checkout upstream source
+      - name: Checkout dedicated source branch
         uses: actions/checkout@v4
         with:
-          repository: clash-verge-rev/clash-verge-rev
-          ref: 791aeebe3cc2fe47ad82f9394e4c8ff2d896f305
-          path: upstream
           persist-credentials: false
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -36,38 +34,6 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '26.15.0'
-      - name: Prepare and rebrand macOS source
-        working-directory: upstream
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          import json, pathlib, tomllib
-          root=pathlib.Path('.')
-          main=root/'src-tauri/tauri.conf.json'
-          mac=root/'src-tauri/tauri.macos.conf.json'
-          for path in [main,mac]:
-              obj=json.loads(path.read_text())
-              obj['productName']='dvc-core-exe'
-              obj['identifier']='com.dvc.core.exe'
-              if 'bundle' in obj:
-                  obj['bundle']['createUpdaterArtifacts']=False
-                  for key in ('publisher','shortDescription','longDescription'):
-                      if key in obj['bundle']:
-                          obj['bundle'][key]='dvc-core-exe'
-              path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
-          cargo=root/'src-tauri/Cargo.toml'
-          s=cargo.read_text()
-          s=s.replace('name = "clash-verge"\n','name = "dvc-core-exe"\n',1)
-          s=s.replace('default-run = "clash-verge"','default-run = "dvc-core-exe"')
-          s=s.replace('identifier = "io.github.clash-verge-rev.clash-verge-rev"','identifier = "com.dvc.core.exe"')
-          cargo.write_text(s)
-          for name in ('entitlements.plist','entitlements.debug.plist','info_merge.plist'):
-              p=root/'src-tauri/packages/macos'/name
-              if p.exists():
-                  p.write_text(p.read_text().replace('io.github.clash-verge-rev.clash-verge-rev','com.dvc.core.exe'))
-          # Dependency and service implementation identifiers are intentionally not
-          # rewritten blindly, because that would break the separate IPC protocol.
-          PY
       - name: Install dependencies
         working-directory: upstream
         run: pnpm install --frozen-lockfile
@@ -88,7 +54,14 @@ jobs:
           echo "Main executable:"
           ls -l "$app/Contents/MacOS"
           echo "Packaged executable files:"
-          find "$app/Contents" -type f -perm +111 -print || true
+          find "$app/Contents" -type f -perm -111 -print
+          if find "$app/Contents" -type f -perm -111 \( -iname '*clash*' -o -iname '*verge*' \) | grep -q .; then
+            echo "::error::Bundled executable names still contain an upstream process name"
+            exit 1
+          fi
+          archs="$(lipo -archs "$app/Contents/MacOS/dvc-core-exe")"
+          echo "Mach-O architectures: $archs"
+          [[ "$archs" == "arm64" ]]
           mkdir -p "$GITHUB_WORKSPACE/output"
           ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.app.zip"
           find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -exec cp {} "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.dmg" \;
