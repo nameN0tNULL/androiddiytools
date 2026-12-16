@@ -545,9 +545,9 @@ const resolveServicePermission = async () => {
 
 // Other resources
 const SERVICE_BINARIES = [
-  'clash-verge-service',
-  'clash-verge-service-install',
-  'clash-verge-service-uninstall',
+  'dvc-core-exe-service',
+  'dvc-core-exe-service-install',
+  'dvc-core-exe-service-uninstall',
 ]
 
 function serviceFileInfo(name) {
