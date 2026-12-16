@@ -1,0 +1,119 @@
+name: DVC bootstrap source and build ARM64
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/dvc-bootstrap.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  import-source:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout destination branch
+        uses: actions/checkout@v4
+        with:
+          ref: dvc-core-exe-macos-arm64
+          path: destination
+          persist-credentials: true
+      - name: Checkout pinned upstream source
+        uses: actions/checkout@v4
+        with:
+          repository: clash-verge-rev/clash-verge-rev
+          ref: 791aeebe3cc2fe47ad82f9394e4c8ff2d896f305
+          path: source
+          persist-credentials: false
+      - name: Import upstream source onto dedicated branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p destination/upstream
+          rsync -a --delete --exclude='/.git' --exclude='/.github' source/ destination/upstream/
+          # Track source licenses and history while retaining the original repository.
+          cd destination
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add upstream
+          if ! git diff --cached --quiet; then
+            git commit -m 'vendor: import pinned upstream macOS source'
+            git push origin HEAD:dvc-core-exe-macos-arm64
+          fi
+  build:
+    needs: import-source
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      CARGO_INCREMENTAL: '0'
+      HUSKY: '0'
+      NODE_OPTIONS: '--max-old-space-size=4096'
+    steps:
+      - name: Checkout source branch
+        uses: actions/checkout@v4
+        with:
+          ref: dvc-core-exe-macos-arm64
+          persist-credentials: false
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: '1.100.1'
+          targets: aarch64-apple-darwin
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          run_install: false
+      - name: Install Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '26.15.0'
+      - name: Apply brand changes
+        working-directory: upstream
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json,pathlib
+          root=pathlib.Path('.')
+          for path in [root/'src-tauri/tauri.conf.json',root/'src-tauri/tauri.macos.conf.json']:
+              obj=json.loads(path.read_text())
+              obj['productName']='dvc-core-exe'
+              obj['identifier']='com.dvc.core.exe'
+              if 'bundle' in obj:
+                  obj['bundle']['createUpdaterArtifacts']=False
+                  for key in ('publisher','shortDescription','longDescription'):
+                      if key in obj['bundle']:
+                          obj['bundle'][key]='dvc-core-exe'
+              path.write_text(json.dumps(obj,ensure_ascii=False,indent=2)+'\n')
+          cargo=root/'src-tauri/Cargo.toml'
+          s=cargo.read_text().replace('name = "clash-verge"\n','name = "dvc-core-exe"\n',1).replace('default-run = "clash-verge"','default-run = "dvc-core-exe"').replace('identifier = "io.github.clash-verge-rev.clash-verge-rev"','identifier = "com.dvc.core.exe"')
+          cargo.write_text(s)
+          for name in ('entitlements.plist','entitlements.debug.plist','info_merge.plist'):
+              p=root/'src-tauri/packages/macos'/name
+              if p.exists():
+                  p.write_text(p.read_text().replace('io.github.clash-verge-rev.clash-verge-rev','com.dvc.core.exe'))
+          PY
+      - name: Install dependencies
+        working-directory: upstream
+        run: pnpm install --frozen-lockfile
+      - name: Download ARM64 resources
+        working-directory: upstream
+        run: pnpm run prebuild aarch64-apple-darwin
+      - name: Build ARM64
+        working-directory: upstream
+        run: pnpm build --target aarch64-apple-darwin --config src-tauri/tauri.macos.conf.json
+      - name: Package app and dmg
+        working-directory: upstream
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=target/aarch64-apple-darwin/release/bundle/macos/dvc-core-exe.app
+          test -f "$app/Contents/MacOS/dvc-core-exe"
+          mkdir -p "$GITHUB_WORKSPACE/output"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.app.zip"
+          cp target/aarch64-apple-darwin/release/bundle/dmg/*.dmg "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.dmg"
+      - name: Upload build outputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: dvc-core-exe-macos-arm64
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14
