@@ -1,0 +1,41 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/polyfills/*.js!",
+    "scripts-workflow/renovate-assist.mjs",
+    "scripts/perf/entry.tsx",
+    "scripts/perf/tauri-core-shim.ts",
+    "scripts/perf/vite.mts"
+  ],
+  "project": [
+    "src/**/*.{js,jsx,ts,tsx,sass,scss}!",
+    "scripts/**/*.{js,mjs,mts,ts,tsx}",
+    "scripts-workflow/**/*.mjs"
+  ],
+  "include": [
+    "files",
+    "dependencies",
+    "devDependencies",
+    "unlisted",
+    "unresolved",
+    "binaries",
+    "exports",
+    "types",
+    "nsExports",
+    "nsTypes",
+    "enumMembers",
+    "namespaceMembers",
+    "duplicates",
+    "cycles"
+  ],
+  "ignoreBinaries": ["diff", "rustc"],
+  "ignoreDependencies": ["lint-staged"],
+  "treatConfigHintsAsErrors": true,
+  "ignoreIssues": {
+    "src/types/generated/**": ["exports", "types"],
+    "src/services/bindings.ts": ["types"]
+  },
+  "cycles": {
+    "dynamicImports": true
+  }
+}
