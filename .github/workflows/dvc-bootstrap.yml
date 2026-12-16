@@ -28,8 +28,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ -f destination/upstream/Cargo.toml ]; then
+            echo 'Dedicated source already exists; preserving branch patches.'
+            exit 0
+          fi
           mkdir -p destination/upstream
-          rsync -a --delete --exclude='/.git' --exclude='/.github' source/ destination/upstream/
+          rsync -a --exclude='/.git' --exclude='/.github' source/ destination/upstream/
           # Track source licenses and history while retaining the original repository.
           cd destination
           git config user.name 'github-actions[bot]'
