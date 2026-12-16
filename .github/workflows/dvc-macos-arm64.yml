@@ -52,10 +52,17 @@ jobs:
           app="target/aarch64-apple-darwin/release/bundle/macos/dvc-core-exe.app"
           test -d "$app"
           test -f "$app/Contents/MacOS/dvc-core-exe"
-          icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist')"
+          icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
           [[ "$icon_name" == *.icns ]] || icon_name="${icon_name}.icns"
-          cmp src-tauri/icons/icon.icns "$app/Contents/Resources/$icon_name"
-          test ! -f "$app/Contents/Resources/Assets.car"
+          echo "Bundle icon: $icon_name"
+          if ! cmp src-tauri/icons/icon.icns "$app/Contents/Resources/$icon_name"; then
+            echo "::error::Packaged app icon does not match the DVC logo"
+            exit 1
+          fi
+          if [[ -f "$app/Contents/Resources/Assets.car" ]]; then
+            echo "::error::Unexpected legacy Assets.car in app bundle"
+            exit 1
+          fi
           echo "Main executable:"
           ls -l "$app/Contents/MacOS"
           echo "Packaged executable files:"
