@@ -3,7 +3,7 @@
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "bundle": {
     "active": true,
-    "longDescription": "dvc-core-exe",
+    "longDescription": "dvc-manageproxy-exe",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -14,14 +14,14 @@
     "resources": [
       "resources"
     ],
-    "publisher": "dvc-core-exe",
+    "publisher": "dvc-manageproxy-exe",
     "externalBin": [
       "sidecar/dvc-core-exe-core",
       "sidecar/dvc-core-exe-alpha"
     ],
     "copyright": "GNU General Public License v3.0",
     "category": "DeveloperTool",
-    "shortDescription": "dvc-core-exe",
+    "shortDescription": "dvc-manageproxy-exe",
     "createUpdaterArtifacts": false
   },
   "build": {
@@ -31,7 +31,7 @@
     "devUrl": "http://localhost:3000/",
     "removeUnusedCommands": true
   },
-  "productName": "dvc-core-exe",
+  "productName": "dvc-manageproxy-exe",
   "identifier": "com.dvc.core.exe",
   "plugins": {
     "updater": {

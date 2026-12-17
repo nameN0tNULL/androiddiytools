@@ -1,11 +1,11 @@
 [package]
-name = "dvc-core-exe"
+name = "dvc-manageproxy-exe"
 version = "2.6.1"
-description = "clash verge"
+description = "dvc-manageproxy-exe"
 authors = ["zzzgydi", "Tunglies", "wonfen", "MystiPanda"]
 license = "GPL-3.0-only"
 repository = "https://github.com/clash-verge-rev/clash-verge-rev.git"
-default-run = "dvc-core-exe"
+default-run = "dvc-manageproxy-exe"
 build = "build.rs"
 edition = "2024"
 rust-version = "1.100"

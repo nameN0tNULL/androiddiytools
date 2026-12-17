@@ -41,4 +41,8 @@
 
 - 优化「连接」页表格排序：切换页面或重启后保留排序列和方向
 
+**🍎 macOS**
+
+- macOS 优化应用名称为 `dvc-manageproxy-exe`
+
 </details>

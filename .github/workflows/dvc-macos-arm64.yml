@@ -49,9 +49,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          app="target/aarch64-apple-darwin/release/bundle/macos/dvc-core-exe.app"
+          app="target/aarch64-apple-darwin/release/bundle/macos/dvc-manageproxy-exe.app"
           test -d "$app"
-          test -f "$app/Contents/MacOS/dvc-core-exe"
+          test -f "$app/Contents/MacOS/dvc-manageproxy-exe"
           icon_name="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist")"
           [[ "$icon_name" == *.icns ]] || icon_name="${icon_name}.icns"
           echo "Bundle icon: $icon_name"
@@ -71,16 +71,16 @@ jobs:
             echo "::error::Bundled executable names still contain an upstream process name"
             exit 1
           fi
-          archs="$(lipo -archs "$app/Contents/MacOS/dvc-core-exe")"
+          archs="$(lipo -archs "$app/Contents/MacOS/dvc-manageproxy-exe")"
           echo "Mach-O architectures: $archs"
           [[ "$archs" == "arm64" ]]
           mkdir -p "$GITHUB_WORKSPACE/output"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.app.zip"
-          find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -exec cp {} "$GITHUB_WORKSPACE/output/dvc-core-exe-macos-arm64.dmg" \;
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$GITHUB_WORKSPACE/output/dvc-manageproxy-exe-macos-arm64.app.zip"
+          find target/aarch64-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' -exec cp {} "$GITHUB_WORKSPACE/output/dvc-manageproxy-exe-macos-arm64.dmg" \;
       - name: Upload Apple Silicon artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: dvc-core-exe-macos-arm64
+          name: dvc-manageproxy-exe-macos-arm64
           path: output/*
           if-no-files-found: error
           retention-days: 14
