@@ -109,31 +109,31 @@ impl TrayState {
         #[cfg(target_os = "macos")]
         {
             let is_mono = verge.tray_icon.as_deref().unwrap_or("monochrome") == "monochrome";
-            if is_mono {
-                return (
-                    false,
-                    match kind {
-                        IconKind::Common => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-mono.ico")),
-                        IconKind::SysProxy => {
-                            Cow::Borrowed(include_bytes!("../../../icons/tray-icon-sys-mono-new.ico"))
-                        }
-                        IconKind::Tun => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-tun-mono-new.ico")),
-                    },
-                );
-            }
+            (
+                false,
+                match (is_mono, kind) {
+                    (true, IconKind::Common) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-mono-common.ico")),
+                    (true, IconKind::SysProxy) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-mono-sys.ico")),
+                    (true, IconKind::Tun) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-mono-tun.ico")),
+                    (false, IconKind::Common) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-color-common.ico")),
+                    (false, IconKind::SysProxy) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-color-sys.ico")),
+                    (false, IconKind::Tun) => Cow::Borrowed(include_bytes!("../../../icons/dvc-tray-color-tun.ico")),
+                },
+            )
         }
 
         #[cfg(not(target_os = "macos"))]
-        let _ = verge;
-
-        (
-            false,
-            match kind {
-                IconKind::Common => Cow::Borrowed(include_bytes!("../../../icons/tray-icon.ico")),
-                IconKind::SysProxy => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-sys.ico")),
-                IconKind::Tun => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-tun.ico")),
-            },
-        )
+        {
+            let _ = verge;
+            (
+                false,
+                match kind {
+                    IconKind::Common => Cow::Borrowed(include_bytes!("../../../icons/tray-icon.ico")),
+                    IconKind::SysProxy => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-sys.ico")),
+                    IconKind::Tun => Cow::Borrowed(include_bytes!("../../../icons/tray-icon-tun.ico")),
+                },
+            )
+        }
     }
 }
 
