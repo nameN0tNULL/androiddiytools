@@ -6,6 +6,7 @@ on:
     branches: [webtv-chromecast]
     paths:
       - '.github/workflows/build-webtv-chromecast.yml'
+      - 'scripts/webtv-download-proxy.py'
 
 permissions:
   contents: read
@@ -23,7 +24,7 @@ jobs:
           - edition: lite
             task: assembleLeanbackLiteUniversalDebug
     env:
-      UPSTREAM_SHA: 515b527f8985fb2de63b8d7f13af819b6a6dc5b9
+      UPSTREAM_SHA: 2b8f41be74b90dcb619c30dd083f9b9478d84485
       EDITION: ${{ matrix.edition }}
       BUILD_TASK: ${{ matrix.task }}
     steps:
@@ -40,7 +41,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.10'
-      - name: Fetch WebTV v5.17.13 source
+      - name: Fetch WebTV v5.17.14 source
         run: |
           git init upstream
           git -C upstream remote add origin https://github.com/motao123/webtv.git
@@ -345,6 +346,9 @@ jobs:
               ET.parse(p)
           print("Cinema OSD: 4s timeout, native D-pad scrub, HH:MM:SS jump, minimal VOD panel.")
           PY
+      - name: Apply independent download proxy and legacy JAR trust
+        working-directory: upstream
+        run: python "$GITHUB_WORKSPACE/scripts/webtv-download-proxy.py"
       - name: Compile Android TV APK
         working-directory: upstream
         run: |
@@ -356,7 +360,7 @@ jobs:
           mkdir -p dist
           mapfile -t apks < <(find upstream/app/build/outputs/apk -type f -name '*.apk')
           test "${#apks[@]}" -eq 1
-          apk="dist/WebTV-Cinema-5.17.13-OSD2-Chromecast4K-Android14-${EDITION}-armeabi-v7a.apk"
+          apk="dist/WebTV-Cinema-5.17.14-DownloadProxy-OSD2-Chromecast4K-Android14-${EDITION}-armeabi-v7a.apk"
           cp "${apks[0]}" "$apk"
           python - "$apk" <<'PY'
           import sys, zipfile
@@ -370,13 +374,14 @@ jobs:
           grep -q "package: name='com.webtv.cinema.chromecast.$EDITION'" dist/APK-INFO.txt
           grep -q "leanback-launchable-activity" dist/APK-INFO.txt
           git -C upstream add -N 'app/src/leanback/res/drawable/cinema_*.xml' 'app/src/leanback/res/values*/cinema_osd.xml'
+          git -C upstream add -N app/src/main/java/com/fongmi/android/tv/api/SubscriptionProxy.java app/src/main/java/com/fongmi/android/tv/ui/dialog/DownloadProxyDialog.java 'app/src/main/res/values*/download_proxy.xml'
           git -C upstream diff --binary > dist/chromecast-source.patch
           cp upstream/LICENSE.md dist/LICENSE.md
           printf 'https://github.com/motao123/webtv/tree/%s\n' "$UPSTREAM_SHA" > dist/UPSTREAM.txt
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
-          name: WebTV-Cinema-OSD2-Chromecast4K-${{ matrix.edition }}-armv7
+          name: WebTV-Cinema-5.17.14-DownloadProxy-OSD2-Chromecast4K-${{ matrix.edition }}-armv7
           path: dist/
           if-no-files-found: error
           retention-days: 30
